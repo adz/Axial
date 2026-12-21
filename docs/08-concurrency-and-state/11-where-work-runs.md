@@ -6,12 +6,16 @@ Axial starts work inline. Say where CPU-heavy or blocking work runs with a `RunO
 |---|---|
 | Cheap synchronous work | `RunOn.Inline` or `Parallelism.bounded n` |
 | Naturally waiting I/O | `Parallelism.io n` |
-| CPU-heavy work | `RunOn.ThreadPool` or `Parallelism.cpu` |
+| Short calculations, up to a few milliseconds each | `RunOn.ThreadPool` or `Parallelism.cpu` |
+| Long calculations | `RunOn.DedicatedThread`, or `Parallelism.runOn RunOn.DedicatedThread Parallelism.cpu` for a batch |
 | Synchronous blocking work | `RunOn.DedicatedThread` or `Parallelism.blocking n` |
 | Unknown workload | `RunOn.adaptive ()` or `Parallelism.adaptive n` |
 | A required .NET scheduler | `RunOn.Scheduler scheduler` |
 
 `Flow.runOn placement source` controls one flow. `Flow.traversePar`, `Flow.traverseParUsing`, `Flow.forEachPar`, and `Flow.sequenceParWith` apply the placement carried by their `Parallelism` to each item while preserving the bound.
+
+Waiting flows continue on .NET's thread pool. If long calculations fill the pool, timers, process output and network
+replies wait until a thread is free. Run long calculations on dedicated threads.
 
 Wrap CPU-heavy branches individually so they can start concurrently:
 

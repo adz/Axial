@@ -42,7 +42,7 @@ Wrap only the CPU-bound branches that should start on the thread pool:
 val it: Exit<int list,string> = Success [1; 4; 9]
 ```
 
-`Flow.runOn RunOn.ThreadPool source` moves a CPU-heavy flow to the thread pool. `RunOn.Inline` leaves the flow unchanged. See [Where work runs](/concurrency-and-state/where-work-runs.html) for parallel policies and adaptive placement.
+`Flow.runOn RunOn.ThreadPool source` moves a CPU-heavy flow to the thread pool. Use `RunOn.DedicatedThread` for a long calculation, which would keep a pool thread from waiting flows. `RunOn.Inline` leaves the flow unchanged. See [Where work runs](/concurrency-and-state/where-work-runs.html) for parallel policies and adaptive placement.
 On .NET, `RunOn.Scheduler scheduler` starts the flow on a particular `TaskScheduler` and keeps the wrapped flow's
 continuations after awaits on that scheduler. The caller after `runOn` resumes on its original scheduler. Nested
 placement on the same exclusive scheduler yields rather than blocking it. `RunOn.DedicatedThread` gives a long
