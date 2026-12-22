@@ -717,6 +717,9 @@ module ProcessStreamingTests =
             |> ProcessStream.runForEachFlow (fun pid ->
                 flow {
                     do! untilExited pid
+                    // The run kills the shell first and records its own failure just after. Failing in between
+                    // interrupts the run, and then there is only the consumer's failure.
+                    do! Flow.sleep (TimeSpan.FromSeconds 1.0)
                     return! Flow.fail "consumer"
                 })
             |> Process.tryRun
