@@ -2311,6 +2311,30 @@ module Flow =
         parallelBranch (fun source environment ->
             Platform.zipParExecution (invoke left environment) (invoke right environment) source chooseParallelExit)
 
+    /// <summary>Runs two flows concurrently and returns both values, failing with the first failure.</summary>
+    /// <remarks>
+    /// <para>Like <c>zipPar</c>, both flows run concurrently and a failure interrupts the other branch, which is
+    /// awaited before <c>zipParFirst</c> returns. Unlike <c>zipPar</c>, simultaneous failures are not merged: the
+    /// first failure wins and the sibling's typed failure is discarded, while its defects are preserved.</para>
+    /// <para>Scopes and resources behave as in <c>zipPar</c>: on success the two branches' scoped resources move to
+    /// the caller's scope, and on failure both branches' scoped resources are released before it returns.</para>
+    /// </remarks>
+    /// <param name="left">The first flow to combine.</param>
+    /// <param name="right">The second flow to combine.</param>
+    /// <returns>A flow that returns a tuple of both successful values.</returns>
+    /// <example>
+    /// <code>
+    /// let combined = Flow.zipParFirst (Flow.succeed 1) (Flow.succeed 2)
+    /// combined |> Flow.run ()
+    /// </code>
+    /// </example>
+    let zipParFirst
+        (left: Flow<'env, 'error, 'left>)
+        (right: Flow<'env, 'error, 'right>)
+        : Flow<'env, 'error, 'left * 'right> =
+        parallelBranch (fun source environment ->
+            Platform.zipParFirstExecution (invoke left environment) (invoke right environment) source)
+
     /// <summary>Runs all flows concurrently and returns their values in input order.</summary>
     /// <remarks>An empty input succeeds immediately. Branches start inline, like async methods passed to <c>Task.WhenAll</c>; use <c>Flow.runOn RunOn.ThreadPool</c> for synchronous CPU-heavy branches. If any flow fails, remaining flows are interrupted through the same structured parallel composition as <c>zipPar</c>. Scoped resources follow <c>zipPar</c> too: when every flow succeeds they move to the caller's scope; when any fails, all of them are released before <c>sequencePar</c> returns.</remarks>
     /// <example>

@@ -683,7 +683,9 @@ module ThrowSafetyMatrix =
           die "Flow.zip/left" (fun c -> Flow.zip c.Bad (c.Src 2))
           die "Flow.zip/right" (fun c -> Flow.zip (c.Src 1) c.Bad)
           die "Flow.zipPar/left" (fun c -> Flow.zipPar c.Bad c.Waiter) |> sib
-          die "Flow.zipPar/right" (fun c -> Flow.zipPar c.Waiter c.Bad) |> sib ]
+          die "Flow.zipPar/right" (fun c -> Flow.zipPar c.Waiter c.Bad) |> sib
+          die "Flow.zipParFirst/left" (fun c -> Flow.zipParFirst c.Bad c.Waiter) |> sib
+          die "Flow.zipParFirst/right" (fun c -> Flow.zipParFirst c.Waiter c.Bad) |> sib ]
 
     let private resourceAndScopeCells () : MatrixCell list =
         [ die "Resource.create/acquire" (fun c -> Flow.scoped (Flow.scopeResource c.BadAcquireResource))

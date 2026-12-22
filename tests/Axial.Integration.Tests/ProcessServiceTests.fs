@@ -32,6 +32,22 @@ module ProcessServiceTests =
             nativeProcess.HasExited
         with :? ArgumentException -> true
 
+    /// A process running as another user refuses the signal, and one stuck in the kernel does not act on it.
+    [<Fact>]
+    let ``releasing a stage that cannot be killed gives up after a limit`` () =
+        for kill in [ ignore; (fun _ -> raise (System.ComponentModel.Win32Exception "Operation not permitted")) ] do
+            use survivor = System.Diagnostics.Process.Start("/bin/sleep", "60")
+            let pid = survivor.Id
+
+            try
+                let release = (ProcessRun.releaseStageWith kill survivor).StartAsTask(())
+                test <@ release.Wait(TimeSpan.FromSeconds 20.0) @>
+                test <@ release.Result = Exit.Success() @>
+                test <@ not (processHasExited pid) @>
+            finally
+                use started = System.Diagnostics.Process.GetProcessById pid
+                started.Kill()
+
     let private run workflow =
         match Flow.runSync (env ()) workflow with
         | Exit.Success result -> result
@@ -568,7 +584,8 @@ module ProcessServiceTests =
 
             test <@ waitUntil (TimeSpan.FromSeconds 2.0) (fun () -> File.Exists pidPath) @>
             let pid = File.ReadAllText(pidPath).Trim() |> Int32.Parse
-            test <@ waitUntil (TimeSpan.FromSeconds 2.0) (fun () -> processHasExited pid) @>
+            // The scope owns the started stage until it exits, so it is gone when the flow returns, not later.
+            test <@ processHasExited pid @>
         finally
             leaked
             |> Option.iter (fun nativeProcess ->

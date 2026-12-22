@@ -90,6 +90,11 @@ let run (round: Round) : Flow<unit, Never, Check list> =
         let otherInterrupted = ref false
         let! failFast = Flow.zipPar (Flow.fail "left") (Flow.never |> Flow.onInterrupt (Flow.delay (fun () -> otherInterrupted.Value <- true; Flow.ok ()))) |> exitOf
         let! bothFail = Flow.zipPar (Flow.sleep (ms 1.0) |> Flow.bind (fun () -> Flow.fail "a")) (Flow.fail "b") |> exitOf
+        // zipParFirst also interrupts the other side, but reports one failure when both fail. Either may come first.
+        let firstInterrupted = ref false
+        let! first = Flow.zipParFirst (Flow.never |> Flow.onInterrupt (Flow.delay (fun () -> firstInterrupted.Value <- true; Flow.ok ()))) (Flow.fail "right") |> exitOf
+        let failsSoon error = Flow.sleep (ms (float (round.Next 2))) |> Flow.bind (fun () -> Flow.fail error)
+        let! oneOfTwo = Flow.zipParFirst (failsSoon "a") (failsSoon "b") |> exitOf
         let! inOrder = [ for value in 1..20 -> Flow.sleep (ms (float (round.Next 3))) |> Flow.map (fun () -> value) ] |> Flow.sequencePar
         let! runOnValue = Flow.ok 42 |> Flow.runOn RunOn.Inline |> Flow.runOn RunOn.ThreadPool
         let! disconnectedValue = Flow.ok 43 |> Flow.disconnect
@@ -136,6 +141,8 @@ let run (round: Round) : Flow<unit, Never, Check list> =
               check "forEach ran items in order up to the failing one, then disposed the sequence" (stopped = Exit.Failure(Cause.Fail stopAt) && List.ofSeq visited = (items |> List.takeWhile ((<>) stopAt)) @ [ stopAt ] && disposed.Value = 1)
               check "no pooled resource was used by two items at once, and every one was released" (not shared.Value && pooled = items && acquired.Value = released.Value && acquired.Value <= 2 * bound)
               check "a failing item failed the traversal, and every started item cleaned up" (failed = Exit.Failure(Cause.Fail failAt) && started.Value = cleaned.Value)
+              check "zipParFirst failed fast and interrupted the other side" (first = Exit.Failure(Cause.Fail "right") && firstInterrupted.Value)
+              check "zipParFirst reported only the first of two failures" (oneOfTwo = Exit.Failure(Cause.Fail "a") || oneOfTwo = Exit.Failure(Cause.Fail "b"))
               check "zipPar failed fast and interrupted the other side" (failFast = Exit.Failure(Cause.Fail "left") && otherInterrupted.Value)
               check "zipPar reported the failures that happened" (not failures.IsEmpty && failures |> List.forall (fun failure -> failure = "a" || failure = "b"))
               check "sequencePar kept input order" (inOrder = [ 1..20 ])

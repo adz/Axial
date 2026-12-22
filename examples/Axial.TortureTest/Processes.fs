@@ -67,6 +67,7 @@ let run (round: Round) : Flow<unit, Never, Check list> =
         let mutable closeStopped = true
         let mutable signalHalfClosed = true
         let mutable childClosedInput = true
+        let mutable partialStartReaped = true
         if not (Runtime.InteropServices.RuntimeInformation.IsOSPlatform(Runtime.InteropServices.OSPlatform.Windows)) then
             let! closedInput =
                 Axial.Process.DSL.shText "exec 0<&-; printf done"
@@ -133,12 +134,36 @@ let run (round: Round) : Flow<unit, Never, Check list> =
                 (match stopped with Exit.Failure(Cause.Fail(ProcessError.StageFailed _)) -> true | _ -> false)
                 && afterExit = Exit.Success ()
                 && clock.Sleepers = 0
+            // The last stage cannot start. The scope owns the stages already running, so they have exited by the
+            // time the flow returns, not merely been signalled. Each records its PID; `exec` keeps that PID.
+            let pidLog = IO.Path.GetTempFileName()
+            let recording command = Process.commandArgs "sh" [ "-c"; "echo $$ >> \"$0\"; exec " + command; pidLog ]
+            let! partial =
+                recording "yes"
+                |> Process.pipe (recording "cat")
+                |> Process.pipe (Process.command $"axial-missing-{Guid.NewGuid():N}")
+                |> Process.toFlow
+                |> Flow.localEnv (fun () ->
+                    { Process = Process.live Axial.FileSystem.FileSystem.live Axial.Console.Console.live })
+                |> exitOf
+            let exited pid =
+                try
+                    use stage = Diagnostics.Process.GetProcessById pid
+                    stage.HasExited
+                with :? ArgumentException -> true
+            let started = IO.File.ReadAllLines pidLog |> Array.map int
+            IO.File.Delete pidLog
+            partialStartReaped <-
+                (match partial with Exit.Failure(Cause.Fail(ProcessError.StartFailed _)) -> true | _ -> false)
+                && started.Length > 0
+                && started |> Array.forall exited
 #endif
         return [
 #if !FABLE_COMPILER
             check "a child closing stdin settles its feeder without losing successful output" childClosedInput
             check "Signal half-closes stdin without escalation or leaked timers" signalHalfClosed
             check "repeated Close is accepted with grace parked, then the ladder reaps without leaking timers" closeStopped
+            check "a pipeline that fails to start a later stage has reaped its earlier stages when it returns" partialStartReaped
             check "process callbacks inherit runtime clock and log sink without a new root" (match callbackResult with Exit.Success _ -> observedTime.Value = Some callbackTime && callbackLog.Entries.Count = 1 | _ -> false)
 #endif
             check "transforms preserve completion" (match collected with Exit.Success(values,ProcessCompletion.Completed _) -> values=List.filter(fun item -> item%2=0) input | _ -> false)

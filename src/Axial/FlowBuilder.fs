@@ -114,6 +114,31 @@ type FlowBuilder() =
         ) : Flow<'env, 'error, 'next> =
         Flow.bind binder flow
 
+    member _.BindReturn
+        (
+            flow: Flow<'env, 'error, 'value>,
+            mapper: 'value -> 'next
+        ) : Flow<'env, 'error, 'next> =
+        Flow.map mapper flow
+
+    /// Sibling <c>and!</c> bindings run in parallel and fail with the first failure, unlike <c>zipPar</c>, which
+    /// merges simultaneous failures.
+    member _.MergeSources
+        (
+            left: Flow<'env, 'error, 'left>,
+            right: Flow<'env, 'error, 'right>
+        ) : Flow<'env, 'error, 'left * 'right> =
+        Flow.zipParFirst left right
+
+    member _.MergeSources3
+        (
+            left: Flow<'env, 'error, 'left>,
+            middle: Flow<'env, 'error, 'middle>,
+            right: Flow<'env, 'error, 'right>
+        ) : Flow<'env, 'error, 'left * 'middle * 'right> =
+        Flow.zipParFirst (Flow.zipParFirst left middle) right
+        |> Flow.map (fun ((leftValue, middleValue), rightValue) -> leftValue, middleValue, rightValue)
+
     member _.Delay(factory: unit -> Flow<'env, 'error, 'value>) : Flow<'env, 'error, 'value> =
         Flow.delay factory
 

@@ -92,25 +92,53 @@ module internal ProcessRun =
                     proc.Dispose()
                     Flow.fail (processError command error))
 
-    let private releaseStage (proc: Diagnostics.Process) : Flow<unit, Never, unit> =
-        Flow.delay (fun () ->
-            bestEffort proc (fun proc ->
-                if not proc.HasExited then
+    let private killTree (proc: Diagnostics.Process) =
 #if NETSTANDARD2_1
-                    proc.Kill()
+        proc.Kill()
 #else
-                    // OS bridge: abnormal scope close must terminate the owned process tree.
-                    proc.Kill(entireProcessTree = true)
+        // OS bridge: abnormal scope close must terminate the owned process tree.
+        proc.Kill(entireProcessTree = true)
 #endif
-            )
 
-            bestEffort proc (fun proc ->
-                if proc.StartInfo.RedirectStandardInput then proc.StandardInput.BaseStream.Dispose()
-                if proc.StartInfo.RedirectStandardOutput then proc.StandardOutput.BaseStream.Dispose()
-                if proc.StartInfo.RedirectStandardError then proc.StandardError.BaseStream.Dispose())
+    let private exitAfterKillLimit = TimeSpan.FromSeconds 5.0
 
-            proc.Dispose()
-            Flow.succeed ())
+    /// Tests pass a <paramref name="killStage" /> that fails or does nothing, as when the system refuses the signal.
+    let internal releaseStageWith killStage (proc: Diagnostics.Process) : Flow<unit, Never, unit> =
+        let kill =
+            Flow.delay (fun () ->
+                bestEffort proc (fun proc -> if not proc.HasExited then killStage proc)
+                Flow.succeed ())
+
+        // The scope owns the stage until it has exited, not until it has been signalled: without this wait a
+        // partially started pipeline returns StartFailed while earlier stages are still running. Releases run
+        // uninterruptibly, so the caller's token never cuts the wait short. A killed process normally exits at once; the
+        // limit covers one that the system refuses to kill (it runs as another user) or that is stuck in the kernel.
+        // A stage that has already exited, as after every normal run, needs neither the wait nor its timer.
+        let awaitExit =
+            Flow.delay (fun () ->
+                let exited = ref false
+                bestEffort proc (fun proc -> exited.Value <- proc.HasExited)
+
+                if exited.Value then
+                    Flow.succeed ()
+                else
+                    Flow.fromTask (fun token -> task { do! NativeProcess.waitForExit proc token })
+                    |> Flow.timeoutToOk exitAfterKillLimit ()
+                    |> Flow.foldCauseFlow Flow.succeed (fun _ -> Flow.succeed ()))
+
+        let dispose =
+            Flow.delay (fun () ->
+                bestEffort proc (fun proc ->
+                    if proc.StartInfo.RedirectStandardInput then proc.StandardInput.BaseStream.Dispose()
+                    if proc.StartInfo.RedirectStandardOutput then proc.StandardOutput.BaseStream.Dispose()
+                    if proc.StartInfo.RedirectStandardError then proc.StandardError.BaseStream.Dispose())
+
+                proc.Dispose()
+                Flow.succeed ())
+
+        kill |> Flow.bind (fun () -> awaitExit) |> Flow.bind (fun () -> dispose)
+
+    let private releaseStage proc = releaseStageWith killTree proc
 
     let private waitForStage (proc: Diagnostics.Process) =
         // Task bridge: WaitForExitAsync is the OS completion notification.

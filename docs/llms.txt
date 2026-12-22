@@ -66,10 +66,11 @@
   `Flow.scopeAcquireRelease`, `Flow.scopeResource`, `Flow.scopeDisposable`, or a finalizer operation to attach cleanup.
   A scoped resource is anything registered this way, plus what Axial registers for you (a hub subscription, a
   `Queue.makeScoped` queue, a forked fiber); it is released when the scope it was registered with closes.
+- In `flow { }`, sibling `and!` bindings run in parallel and return the first failure; plain `let!` is sequential.
 - Scoped resources in concurrent code:
   - When you receive a concurrent flow's value, you also receive its scoped resources.
   - When you don't receive the value, its scoped resources are released.
-  - `zipPar`, `sequencePar`, `traversePar`, and `forEachPar` move them to the caller's scope when every flow succeeds
+  - `and!`, `zipPar`, `sequencePar`, `traversePar`, and `forEachPar` move them to the caller's scope when every flow succeeds
     and release them when any fails. `race` keeps the winner's and releases the loser's. `timeout` keeps them only
     when the flow succeeds in time.
 - Use `Flow.fork`, `join`, and `interrupt` for owned fibers; `forkDetached` states intentional fire-and-forget.

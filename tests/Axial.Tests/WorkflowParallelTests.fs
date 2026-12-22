@@ -41,6 +41,113 @@ module WorkflowParallelTests =
         test <@ outcome = Exit.Failure (Cause.Fail "boom") @>
         test <@ executed = false @>
 
+    /// Completes only once every one of the given number of siblings has started.
+    type private Meeting(siblings: int) =
+        let mutable started = 0
+        let all = TaskCompletionSource<unit>(TaskCreationOptions.RunContinuationsAsynchronously)
+
+        member _.Arrive(value: 'value) : Flow<unit, string, 'value> =
+            flow {
+                if Interlocked.Increment(&started) = siblings then all.TrySetResult(()) |> ignore
+                do! Flow.fromTask (fun token -> all.Task.WaitAsync token)
+                return value
+            }
+
+    let private forever onInterrupt : Flow<unit, string, int> =
+        Flow.fromTask (fun token -> task {
+            try
+                do! Task.Delay(Timeout.Infinite, token)
+                return 0
+            finally
+                onInterrupt ()
+        })
+
+    [<Fact>]
+    let ``flow: and! runs its siblings at the same time`` () =
+        let two = Meeting 2
+        let three = Meeting 3
+        let five = Meeting 5
+
+        let workflow : Flow<unit, string, int * string * int> =
+            flow {
+                let! a = two.Arrive 1
+                and! b = two.Arrive "b"
+                let! c = three.Arrive 1
+                and! d = three.Arrive 2
+                and! e = three.Arrive 3
+                let! f = five.Arrive 1
+                and! g = five.Arrive 2
+                and! h = five.Arrive 3
+                and! i = five.Arrive 4
+                and! j = five.Arrive 5
+                return a, b, c + d + e + f + g + h + i + j
+            }
+
+        let exit = workflow |> Flow.timeout (TimeSpan.FromSeconds 10.0) "not concurrent" |> Flow.runSync ()
+        test <@ exit = Exit.Success(1, "b", 21) @>
+
+    [<Fact>]
+    let ``flow: and! accepts everything let! accepts, and the body may bind again`` () =
+        let workflow : Flow<unit, string, int> =
+            flow {
+                let! a = Ok 1
+                and! b = async { return 2 }
+                and! c = Flow.ok 3
+                let! d = Flow.ok 4
+                return a + b + c + d
+            }
+
+        test <@ Flow.runSync () workflow = Exit.Success 10 @>
+
+    [<Fact>]
+    let ``flow: and! interrupts and awaits the siblings of the first failure`` () =
+        for failing in 0..2 do
+            let mutable interrupted = 0
+            let stopped () = Interlocked.Increment(&interrupted) |> ignore
+
+            let branch index =
+                if index = failing then
+                    Flow.sleep (TimeSpan.FromMilliseconds 20.0) |> Flow.bind (fun () -> Flow.fail "boom")
+                else
+                    forever stopped
+
+            let workflow =
+                flow {
+                    let! a = branch 0
+                    and! b = branch 1
+                    and! c = branch 2
+                    return a + b + c
+                }
+
+            let exit = Flow.runSync () workflow
+            test <@ exit = Exit.Failure(Cause.Fail "boom") @>
+            test <@ interrupted = 2 @>
+
+    [<Fact>]
+    let ``flow: and! drops a sibling's typed failure but keeps its defect`` () =
+        let afterInterrupt (outcome: Flow<unit, string, int>) : Flow<unit, string, int> =
+            forever ignore |> Flow.foldCauseFlow Flow.ok (fun _ -> outcome)
+
+        let pair sibling : Flow<unit, string, int> =
+            flow {
+                let! a = Flow.fail "first"
+                and! b = sibling
+                return a + b
+            }
+
+        let bug = InvalidOperationException "bug"
+        let typed = Flow.runSync () (pair (Flow.fail "second"))
+        let defect = Flow.runSync () (pair (Flow.ofExit (Exit.Failure(Cause.Then(Cause.Fail "second", Cause.Die bug)))))
+        let late = Flow.runSync () (pair (afterInterrupt (Flow.ofExit (Exit.Failure(Cause.Die bug)))))
+        test <@ typed = Exit.Failure(Cause.Fail "first") @>
+
+        for exit in [ defect; late ] do
+            match exit with
+            | Exit.Failure cause ->
+                test <@ Cause.failures cause = [ "first" ] @>
+                test <@ Cause.defects cause = [ bug :> exn ] @>
+            | Exit.Success value -> failwith $"Expected a failure, got {value}"
+
     [<Fact>]
     let ``Flow: race returns first result and interrupts loser`` () =
         let loserStarted = TaskCompletionSource<unit>(TaskCreationOptions.RunContinuationsAsynchronously)

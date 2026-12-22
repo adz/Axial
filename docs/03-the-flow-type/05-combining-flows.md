@@ -28,6 +28,33 @@ use `Flow.zipPar` only when both branches are safe to run at the same time.
 
 Prefer `flow {}` for a longer dependent sequence and pipelines for a short transformation. Both create the same Flow.
 
+## Independent steps with `and!`
+
+In `flow { }`, `and!` runs steps that do not need each other's values at the same time. The first failure interrupts
+the others, waits for their cleanup, and becomes the result:
+
+```fsharp transcript
+> let loadCount (name: string) : Flow<string, int> = if name = "" then Flow.fail "no name" else Flow.ok name.Length;;
+> flow {
+-     let! customers = loadCount "customers"
+-     and! orders = loadCount "orders"
+-     return customers + orders
+- }
+- |> Flow.run ();;
+val it: Exit<int,string> = Success 15
+
+> flow {
+-     let! customers = loadCount ""
+-     and! orders = loadCount "orders"
+-     return customers + orders
+- }
+- |> Flow.run ();;
+val it: Exit<int,string> = Failure (Fail "no name")
+```
+
+`Flow.zipParFirst` is the function form. It differs from `Flow.zipPar` only when both flows fail: `zipPar` reports
+both errors as `Cause.Both`, while `and!` and `zipParFirst` report the first one. Defects are never dropped.
+
 ## Choosing where parallel branches start
 
 `Flow.zipPar` and `Flow.sequencePar` start each branch inline, as `Task.WhenAll` does when given calls to async
