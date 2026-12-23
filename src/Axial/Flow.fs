@@ -467,11 +467,16 @@ module Flow =
     /// <returns>A flow that succeeds with the acquired value.</returns>
     /// <example>
     /// <code>
-    /// let withLogReader () =
-    ///     Flow.scoped (
-    ///         Flow.scopeAcquireRelease
-    ///             (Flow.succeed (System.IO.File.OpenText "log.txt"))
-    ///             (fun reader -&gt; Flow.delay (fun () -&gt; reader.Dispose(); Flow.succeed ())))
+    /// let withConnection
+    ///     (connect: Flow&lt;'env, string, 'connection&gt;)
+    ///     (disconnect: 'connection -&gt; Flow&lt;'env, Never, unit&gt;)
+    ///     (work: 'connection -&gt; Flow&lt;'env, string, 'value&gt;)
+    ///     =
+    ///     flow {
+    ///         let! connection = Flow.scopeAcquireRelease connect disconnect
+    ///         return! work connection
+    ///     }
+    ///     |&gt; Flow.scoped // disconnects when work succeeds, fails or is interrupted
     /// </code>
     /// </example>
     let scopeAcquireRelease

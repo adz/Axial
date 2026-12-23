@@ -11,6 +11,11 @@ read and write messages.
 
 ## Send one message
 
+```fsharp prepare
+let shouldEqual expected actual =
+    if actual <> expected then failwith $"Expected {expected}, got {actual}"
+```
+
 With a length prefix, each message is sent with its length in front. Both sides use the same framing:
 
 ```fsharp

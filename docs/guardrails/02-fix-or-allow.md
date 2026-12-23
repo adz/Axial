@@ -15,7 +15,7 @@ Use the replacement the finding names. A raw clock read becomes an expiry check 
 
 ```fsharp
 // Reported.
-let isExpired (deadline: DateTimeOffset) = DateTimeOffset.UtcNow > deadline
+let isExpiredByWallClock (deadline: DateTimeOffset) = DateTimeOffset.UtcNow > deadline
 
 // Fixed.
 let isExpired (deadline: DateTimeOffset) = flow {

@@ -1654,7 +1654,8 @@ module Files =
     /// A killed process may leave a .&lt;name&gt;.*.tmp sibling, safe to remove with cleanupStaleTemps.</remarks>
     /// <example>
     /// <code>
-    /// do! Files.writeAtomic "config.json" (System.Text.Encoding.UTF8.GetBytes "{}")
+    /// let saveConfig (json: string) =
+    ///     Files.writeAtomic "config.json" (System.Text.Encoding.UTF8.GetBytes json)
     /// </code>
     /// </example>
     let writeAtomic (path: string) (contents: byte array) : Flow<'env, FileSystemError, unit> when 'env :> IHasFileSystem =

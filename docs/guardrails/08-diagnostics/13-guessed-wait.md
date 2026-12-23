@@ -30,7 +30,7 @@ open System
 open Axial
 
 /// Fixed: waits for the worker's signal, and gives up only at the deadline.
-let waitForReady (ready: Deferred<unit, unit>) : Flow<unit, string, unit> =
+let waitForReady (ready: Deferred<string, unit>) : Flow<unit, string, unit> =
     Deferred.await ready
     |> Flow.timeout (TimeSpan.FromSeconds 30.) "worker never became ready"
 ```
@@ -41,12 +41,12 @@ For code that waits on a schedule, step the test clock instead of sleeping:
 open System
 open Axial
 
-let stepped : Flow<unit, Never, TimeSpan> = flow {
-    let! child = Flow.sleep (TimeSpan.FromSeconds 5.) |> Flow.fork
+/// Fixed: moves the test clock, so the five seconds take no time.
+let afterFiveSeconds (work: Flow<unit, Never, string>) : Flow<unit, Never, string> = flow {
+    let! waiting = Flow.sleep (TimeSpan.FromSeconds 5.) |> Flow.bind (fun () -> work) |> Flow.fork
     do! TestClock.awaitSleepers 1
     do! TestClock.advance (TimeSpan.FromSeconds 5.)
-    do! Fiber.join child
-    return TimeSpan.FromSeconds 5.
+    return! Fiber.join waiting
 }
 ```
 

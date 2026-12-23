@@ -13,7 +13,7 @@ console. Add it to each F# project that must keep its effects explicit.
 open System
 
 /// Reported: reads the wall clock, which a test cannot replace.
-let isExpired (deadline: DateTimeOffset) = DateTimeOffset.UtcNow > deadline
+let isExpiredByWallClock (deadline: DateTimeOffset) = DateTimeOffset.UtcNow > deadline
 ```
 
 Each finding names what to use instead:
