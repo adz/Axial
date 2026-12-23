@@ -63,6 +63,11 @@ lists the queue. Work on main.
   - 79ce86f01 gave the loopback server a free port; the server still serves one request at a time on a `Task.Run` loop.
 - [ ] T34: `Axial.Sql`: provider-agnostic ADO.NET access (after 0.12)
   - Connection as a layer, transaction as a scope (commit on success, roll back on failure or interruption), transient-error retry.
+- [ ] T43: `dotnet axial api` for every package a project uses, not only `Axial.*`
+  - `ApiPackages.isSelectedPackage` is the one place that decides. C# packages also need their own documentation ids and
+    signatures (overloads, `ref`/`out`, optional values, nullable annotations).
+- [ ] T44: `Framing` from the message grammar, once dotelm uses it
+  - One description of a protocol that both use. Until then `Framing` stays the small set of 0.19.
 - [ ] T35: Browser storage capability for Fable apps (after 0.12)
   - `localStorage`/`sessionStorage`/IndexedDB behind a capability with a fake.
 
