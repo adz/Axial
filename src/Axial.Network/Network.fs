@@ -403,6 +403,29 @@ module Network =
     /// connections or the listener is closed, <c>serve</c> interrupts the handlers and fails with that error; to go on,
     /// listen and serve again with <c>Flow.retry</c>.
     /// </remarks>
+    /// <example>
+    /// <code>
+    /// let echo (connection: Connection) : Flow&lt;'env, Never, unit&gt; when 'env :&gt; IHasNetwork =
+    ///     flow {
+    ///         match! Network.readLine 1024 connection with
+    ///         | Some line -&gt; do! Network.writeLine ("you said " + line) connection
+    ///         | None -&gt; ()
+    ///     }
+    ///     |&gt; Flow.recover (fun _ -&gt; Flow.succeed ())
+    ///
+    /// let served =
+    ///     flow {
+    ///         let! listener = Network.listen (Network.tcp "127.0.0.1" 0)
+    ///         let! server = listener |&gt; Network.serve 50 echo |&gt; Flow.fork
+    ///         let! connection = Network.connect listener.Endpoint
+    ///         do! Network.writeLine "hello" connection
+    ///         let! reply = Network.readLine 1024 connection
+    ///         do! Fiber.interrupt server |&gt; Flow.ignore
+    ///         return reply
+    ///     }
+    ///     |&gt; Flow.scoped
+    /// </code>
+    /// </example>
     let serve
         (maxClients: int)
         (handle: Connection -> Flow<'env, Never, unit>)
@@ -543,6 +566,22 @@ module Network =
     /// </summary>
     /// <remarks>A message longer than the framing allows is an error as soon as that is known, before its bytes are
     /// kept. Close the connection after an error: its place in the bytes is lost.</remarks>
+    /// <example>
+    /// <code>
+    /// // One 4-byte big-endian length, then that many message bytes.
+    /// let framing = Framing.lengthPrefixed LengthPrefix.FourBytesBigEndian 1024
+    ///
+    /// let received =
+    ///     flow {
+    ///         let! listener = Network.listen (Network.tcp "127.0.0.1" 0)
+    ///         let! client = Network.connect listener.Endpoint
+    ///         let! server = Network.accept listener
+    ///         do! Network.writeFrame framing "hello"B client
+    ///         return! Network.readFrame framing server
+    ///     }
+    ///     |&gt; Flow.scoped
+    /// </code>
+    /// </example>
     let readFrame (framing: Framing) (connection: Connection) : Flow<'env, NetworkError, byte array option> =
         readFrameResult framing connection |> reading connection
 
@@ -560,6 +599,25 @@ module Network =
     let private utf8 = UTF8Encoding(false, true)
 
     /// <summary>Sends one message in the framing, adding its stop or length prefix.</summary>
+    /// <remarks>A message that does not fit the framing fails with the same typed error that <c>readFrame</c> reports,
+    /// and nothing is sent. Interrupting the send can leave the other side with part of the message.</remarks>
+    /// <example>
+    /// <code>
+    /// let framing = Framing.lengthPrefixed LengthPrefix.FourBytesBigEndian 1024
+    ///
+    /// let sent =
+    ///     flow {
+    ///         let! listener = Network.listen (Network.tcp "127.0.0.1" 0)
+    ///         let! client = Network.connect listener.Endpoint
+    ///         let! server = Network.accept listener
+    ///         do! Network.writeFrame framing "hello"B client
+    ///         let! message = Network.readFrame framing server
+    ///         do! Network.close client
+    ///         return message
+    ///     }
+    ///     |&gt; Flow.scoped
+    /// </code>
+    /// </example>
     let writeFrame (framing: Framing) (message: byte array) (connection: Connection) : Flow<'env, NetworkError, unit> =
         match Framing.encode framing message with
         | Ok bytes -> send bytes connection
@@ -617,6 +675,18 @@ module Network =
         stream (readLine maxBytes) connection
 
 /// <summary>A network inside one test: connections go to the listeners of the same <c>TestNetwork</c>.</summary>
+/// <remarks>Use it in place of <c>Network.live</c> so a test needs no real port, no other process, and no wait for the
+/// operating system. Connections, listeners, errors, and lost connections behave as on the live network.</remarks>
+/// <example>
+/// <code>
+/// type App =
+///     { Network: INetwork }
+///     interface IHasNetwork with
+///         member this.Network = this.Network
+///
+/// let answer = conversation |&gt; Flow.run { Network = TestNetwork() }
+/// </code>
+/// </example>
 type TestNetwork() =
     let listeners = Dictionary<Endpoint, Queue<Connection option>>()
     let mutable clients = 0

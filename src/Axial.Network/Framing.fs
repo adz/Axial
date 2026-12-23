@@ -158,6 +158,17 @@ module Framing =
 
     /// <summary>A message whose header of <c>headerSize</c> bytes says with <c>restOf</c> how many bytes follow it. The
     /// message includes the header and is at most <c>maxBytes</c> bytes in all.</summary>
+    /// <remarks><c>restOf</c> reads the whole header and returns the number of bytes that follow it. Use this for a
+    /// protocol whose header carries a length plus other fields, where <c>lengthPrefixed</c> does not fit.</remarks>
+    /// <example>
+    /// <code>
+    /// // A one-byte header: its value is the number of bytes that follow.
+    /// let framing = Framing.header 1 (fun header -&gt; Ok(int header[0])) 255
+    /// let message = Array.append [| 5uy |] "hello"B
+    /// Framing.encode framing message
+    /// // Ok [| 5uy; 'h'uy; 'e'uy; 'l'uy; 'l'uy; 'o'uy |]
+    /// </code>
+    /// </example>
     let header (headerSize: int) (restOf: byte array -> Result<int, string>) (maxBytes: int) : Framing =
         if maxBytes < 1 then invalidArg (nameof maxBytes) "The limit must be at least one byte."
         if headerSize < 1 then invalidArg (nameof headerSize) "A header must be at least one byte."
