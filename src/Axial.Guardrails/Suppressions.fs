@@ -13,7 +13,7 @@
 /// allowances are rare and are highlighted in policy review. One covers one call, never a file, and ends with the gap
 /// in Axial or a capability it stands for, or with why the call is deliberate:
 ///
-///   // axial-allow-raw-effect: Axial.Process has no named pipes yet (gap: process-named-pipes)
+///   // axial-allow-raw-effect: Axial.Network does not offer UDP (gap: network-udp)
 ///   // axial-allow-raw-effect: (why: this test checks the analyzer reports a real Random)
 module Axial.Guardrails.Suppressions
 
