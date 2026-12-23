@@ -288,3 +288,150 @@ module NetworkTests =
             | Exit.Success lines ->
                 Assert.True((lines = [ for letter in 'a' .. 'h' -> String(letter, long) ]), "The lines were mixed")
             | other -> Assert.Fail(string other)
+
+    [<Theory; InlineData "local"; InlineData "tcp"; InlineData "test">]
+    let ``a server that can accept nobody any more says so`` kind =
+        let env, place = setting kind
+
+        flow {
+            let! closed = Network.listen place |> Flow.scoped
+            do! closed |> Network.serve 10 echo
+        }
+        |> Flow.timeout (TimeSpan.FromSeconds 5.) (NetworkError.LineTooLong 0)
+        |> run env
+        |> function
+            | Exit.Failure(Cause.Fail(NetworkError.ConnectionLost _)) -> ()
+            | other -> Assert.Fail $"Expected serve to end with its error: {string other}"
+
+    [<Theory; InlineData "local"; InlineData "tcp"; InlineData "test">]
+    let ``a second reader is refused, and the first goes on`` kind =
+        let env, place = setting kind
+
+        flow {
+            let! listener = Network.listen place
+            let! client = Network.connect listener.Endpoint
+            let! server = Network.accept listener
+            let! first = answer server |> Flow.fork
+            do! Flow.sleep (TimeSpan.FromMilliseconds 100.)
+            let! second = Network.receive server |> Flow.map ignore |> Flow.timeoutOption (TimeSpan.FromSeconds 1.) |> Flow.fork
+            let! refused = Fiber.awaitExit second
+            do! client |> Network.writeLine "for the first"
+            let! line = Fiber.join first
+            // Reading is free again when the first is done.
+            do! client |> Network.writeLine "for the next"
+            let! next = answer server
+            return (match refused with Exit.Failure(Cause.Die _) -> "refused" | other -> string other), line, next
+        }
+        |> run env
+        |> expect (Exit.Success("refused", Some "for the first", Some "for the next"))
+
+    [<Theory; InlineData "local"; InlineData "tcp"; InlineData "test">]
+    let ``a stream gives the lines until the other side closes, and leaves the rest when it stops early`` kind =
+        let env, place = setting kind
+
+        flow {
+            let! listener = Network.listen place
+            let! client = Network.connect listener.Endpoint
+            let! server = Network.accept listener
+            do! client |> Network.send "one\ntwo\nthree\nfour\n"B
+            let! early = server |> Network.lines 100 |> FlowStream.take 2 |> FlowStream.runCollect
+            let! next = answer server
+            do! Network.close client
+            let! rest = server |> Network.lines 100 |> FlowStream.runCollect
+            return early, next, rest
+        }
+        |> run env
+        |> expect (Exit.Success([ "one"; "two" ], Some "three", [ "four" ]))
+
+    [<Theory; InlineData "local"; InlineData "tcp"; InlineData "test">]
+    let ``a stream of chunks has every byte, and one of lines fails on a cut-off line`` kind =
+        let env, place = setting kind
+
+        flow {
+            let! listener = Network.listen place
+
+            let sent (bytes: byte array) =
+                flow {
+                    let! client = Network.connect listener.Endpoint
+                    do! client |> Network.send bytes
+                }
+                |> Flow.scoped
+                |> Flow.fork
+
+            let! _ = sent (Array.replicate 200_000 7uy)
+            let! server = Network.accept listener
+            let! chunks = server |> Network.chunks |> FlowStream.runCollect
+            let! _ = sent "whole\nhalf"B
+            let! server = Network.accept listener
+            let! cutOff = server |> Network.lines 100 |> FlowStream.runCollect |> Flow.map string |> Flow.recover (string >> Flow.succeed)
+            return chunks |> Seq.sumBy Array.length, cutOff.Contains "in the middle of a message"
+        }
+        |> run env
+        |> expect (Exit.Success(200_000, true))
+
+    [<Fact>]
+    let ``a server knows who is connected`` () =
+        let remotes kind =
+            let env, place = setting kind
+
+            flow {
+                let! listener = Network.listen place
+                let! client = Network.connect listener.Endpoint
+                let! server = Network.accept listener
+                return listener.Endpoint, client.Remote, server.Remote
+            }
+            |> run env
+            |> function
+                | Exit.Success found -> found
+                | other -> failwith (string other)
+
+        let listener, ofClient, ofServer = remotes "tcp"
+        Assert.Equal(listener, ofClient)
+
+        match ofServer with
+        | Endpoint.Tcp("127.0.0.1", port) when Endpoint.Tcp("127.0.0.1", port) <> listener -> ()
+        | other -> Assert.Fail $"Expected the client's own address: {string other}"
+
+        let listener, ofClient, ofServer = remotes "local"
+        Assert.Equal<Endpoint list>([ listener; listener ], [ ofClient; ofServer ])
+        let listener, ofClient, ofServer = remotes "test"
+        Assert.Equal(listener, ofClient)
+        Assert.NotEqual(listener, ofServer)
+        Assert.Equal("[::1]:502", string (Network.tcp "::1" 502))
+
+    /// The system's own list says which connections it will ask: the timer of kind 2.
+    let private isWatched endpoint =
+        let port = match endpoint with Endpoint.Tcp(_, port) -> port | Endpoint.Local _ -> 0
+
+        IO.File.ReadAllLines "/proc/net/tcp"
+        |> Array.exists (fun line ->
+            let parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            parts[1].EndsWith(":" + port.ToString "X4") && parts[3] = "01" && parts[5].StartsWith "02:")
+
+    [<Fact>]
+    let ``keep-alive makes the system ask a quiet connection`` () =
+        if OperatingSystem.IsLinux() then
+            let env, place = setting "tcp"
+
+            flow {
+                let! listener = Network.listen place
+                let! _ = Network.connect listener.Endpoint
+                let! server = Network.accept listener
+                let before = isWatched listener.Endpoint
+                do! server |> Network.keepAlive (TimeSpan.FromSeconds 30.)
+                return before, isWatched listener.Endpoint
+            }
+            |> run env
+            |> expect (Exit.Success(false, true))
+
+    [<Theory; InlineData "local"; InlineData "test">]
+    let ``keep-alive does nothing where a connection cannot get lost`` kind =
+        let env, place = setting kind
+
+        flow {
+            let! listener = Network.listen place
+            let! client = Network.connect listener.Endpoint
+            do! client |> Network.keepAlive (TimeSpan.FromSeconds 30.)
+        }
+        |> run env
+        |> expect (Exit.Success())

@@ -24,6 +24,8 @@ type Endpoint =
     override this.ToString() =
         match this with
         | Local name -> name
+        // An IPv6 address has colons of its own.
+        | Tcp(host, port) when host.Contains ':' -> "[" + host + "]:" + string port
         | Tcp(host, port) -> host + ":" + string port
 
 /// <summary>Why a network operation failed.</summary>
@@ -82,13 +84,27 @@ type internal Inbox() =
 /// <summary>
 /// An open connection. It closes when the scope that opened it closes, or earlier with <c>Network.close</c>.
 /// </summary>
-/// <remarks>Sends from several fibers are done one after the other. Only one fiber at a time may read.</remarks>
+/// <remarks>
+/// Sends from several fibers are done one after the other. Only one fiber at a time may read: a second one is a defect,
+/// because each would get a part of the other's message.
+/// </remarks>
 type Connection internal
-    (receive: Flow<unit, NetworkError, byte array option>,
+    (remote: Endpoint,
+     keepAlive: TimeSpan -> unit,
+     receive: Flow<unit, NetworkError, byte array option>,
      send: byte array -> Flow<unit, NetworkError, unit>,
      close: unit -> unit,
      turn: FlowSemaphore) =
     let inbox = Inbox()
+    let mutable reading = 0
+
+    /// <summary>
+    /// The other side: for TCP its address and port, for a local connection the name that both use.
+    /// </summary>
+    member _.Remote = remote
+    member internal _.KeepAlive(quiet: TimeSpan) = keepAlive quiet
+    member internal _.StartReading() = Interlocked.CompareExchange(&reading, 1, 0) = 0
+    member internal _.StopReading() = Volatile.Write(&reading, 0)
     member internal _.Inbox = inbox
     member internal _.Receive = receive
     member internal _.Send(bytes: byte array) = Semaphore.withPermit turn (send bytes)
@@ -131,8 +147,33 @@ module internal Live =
 
     let private dispose (it: IDisposable) = Flow.sync it.Dispose
 
-    let private connectionOf (stream: Stream) : Flow<unit, NetworkError, Connection> =
+    /// A stream with what is known of its other side. A local connection has no socket.
+    type private Opened =
+        { Stream: Stream
+          Remote: Endpoint
+          Socket: Socket option }
+
+    let private overPipe endpoint (pipe: Stream) = { Stream = pipe; Remote = endpoint; Socket = None }
+
+    let private overTcp (client: TcpClient) =
+        let remote = client.Client.RemoteEndPoint :?> IPEndPoint
+        // A listener on every address gives an IPv4 client in the form of IPv6.
+        let address = if remote.Address.IsIPv4MappedToIPv6 then remote.Address.MapToIPv4() else remote.Address
+
+        { Stream = client.GetStream()
+          Remote = Endpoint.Tcp(address.ToString(), remote.Port)
+          Socket = Some client.Client }
+
+    let private keepAlive (socket: Socket) (quiet: TimeSpan) =
+        let seconds = quiet.TotalSeconds |> ceil |> int
+        socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveTime, seconds)
+        socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveInterval, max 1 (seconds / 3))
+        socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveRetryCount, 3)
+        socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true)
+
+    let private connectionOf (opened: Opened) : Flow<unit, NetworkError, Connection> =
         flow {
+            let stream = opened.Stream
             let! turn = Semaphore.make 1
             let chunk = Array.zeroCreate<byte> 65536
 
@@ -149,7 +190,8 @@ module internal Live =
                     do! stream.FlushAsync stop
                 })
 
-            return Connection(receive, send, stream.Dispose, turn)
+            let keepAlive = opened.Socket |> Option.map keepAlive |> Option.defaultValue ignore
+            return Connection(opened.Remote, keepAlive, receive, send, stream.Dispose, turn)
         }
 
     /// Opens something that is disposed at once when opening it fails or is interrupted.
@@ -187,14 +229,21 @@ module internal Live =
 
                 // On Windows a listener has no free pipe for a moment after it accepted a client.
                 attempt refused (opening create (fun pipe stop -> pipe.ConnectAsync(1000, stop)))
-                |> Flow.map (fun pipe -> pipe :> Stream)
+                |> Flow.map (overPipe endpoint)
             | Endpoint.Tcp(host, port) ->
                 let start (client: TcpClient) (stop: CancellationToken) = client.ConnectAsync(host, port, stop).AsTask()
 
                 attempt refused (opening (fun () -> new TcpClient(NoDelay = true)) start)
-                |> Flow.map (fun client -> client.GetStream() :> Stream)
+                |> Flow.map overTcp
 
-        Flow.scopeAcquireRelease opened (fun stream -> dispose stream) |> Flow.bind connectionOf
+        Flow.scopeAcquireRelease opened (fun opened -> dispose opened.Stream) |> Flow.bind connectionOf
+
+    /// Accepts again when a client had left before it was accepted.
+    let rec private untilSome (accept: Flow<unit, NetworkError, Opened option>) : Flow<unit, NetworkError, Opened> =
+        accept
+        |> Flow.bind (function
+            | Some opened -> Flow.succeed opened
+            | None -> untilSome accept)
 
     let private listenLocal endpoint name =
         let create () =
@@ -220,15 +269,24 @@ module internal Live =
             attempt lost (fun stop -> task {
                 try
                     do! waiting.Value.WaitForConnectionAsync stop
-                    return next () :> Stream
-                with :? IOException as error ->
+                    return Some(overPipe endpoint (next ()))
+                with :? IOException ->
                     // The client left before it was accepted. Its pipe cannot be used again.
                     next().Dispose()
-                    return raise error
+                    return None
             })
+            |> untilSome
             |> Flow.bind connectionOf
 
         Listener(endpoint, accept, (fun () -> waiting.Value.Dispose()))
+
+    /// The client went away between asking and being accepted, which says nothing about the listener.
+    let private hasLeft (error: SocketException) =
+        match error.SocketErrorCode with
+        | SocketError.ConnectionAborted
+        | SocketError.ConnectionReset
+        | SocketError.NotConnected -> true
+        | _ -> false
 
     let private listenTcp host port =
         let address =
@@ -250,10 +308,18 @@ module internal Live =
 
         let accept =
             attempt lost (fun stop -> task {
-                let! client = server.AcceptTcpClientAsync stop
-                client.NoDelay <- true
-                return client.GetStream() :> Stream
+                let mutable client: TcpClient = null
+
+                try
+                    let! next = server.AcceptTcpClientAsync stop
+                    client <- next
+                    client.NoDelay <- true
+                    return Some(overTcp client)
+                with :? SocketException as error when hasLeft error ->
+                    if not (isNull client) then client.Dispose()
+                    return None
             })
+            |> untilSome
             |> Flow.bind connectionOf
 
         let endpoint = Endpoint.Tcp(host, (server.LocalEndpoint :?> IPEndPoint).Port)
@@ -322,16 +388,21 @@ module Network =
     let accept (listener: Listener) : Flow<'env, NetworkError, Connection> =
         Flow.scopeAcquireRelease (listener.Accept |> Flow.localEnv ignore) closing
 
-    /// <summary>Accepts clients until it is interrupted, and handles each one in a fiber of its own.</summary>
+    /// <summary>
+    /// Accepts clients until it is interrupted or can accept no more, and handles each one in a fiber of its own.
+    /// </summary>
     /// <remarks>
     /// A client's connection closes when its handler ends. Interrupting <c>serve</c> interrupts every handler and waits
-    /// for its cleanup. When <c>maxClients</c> are connected, the next one waits until another leaves.
+    /// for its cleanup. When <c>maxClients</c> are connected, the next one waits until another leaves. A client that
+    /// leaves early does not end the service. When accepting itself fails, for example because the computer is out of
+    /// connections or the listener is closed, <c>serve</c> interrupts the handlers and fails with that error; to go on,
+    /// listen and serve again with <c>Flow.retry</c>.
     /// </remarks>
     let serve
         (maxClients: int)
         (handle: Connection -> Flow<'env, Never, unit>)
         (listener: Listener)
-        : Flow<'env, 'error, unit> =
+        : Flow<'env, NetworkError, unit> =
         if maxClients < 1 then invalidArg (nameof maxClients) "A server needs room for at least one client."
 
         flow {
@@ -354,29 +425,54 @@ module Network =
                 |> Flow.localEnv ignore
                 |> Flow.map (fun client ->
                     clients[client] <- ()
-                    Ok client)
-                |> Flow.recover (Error >> Flow.succeed)
+                    client)
 
             while true do
                 do! SemaphoreSlim.acquire places
 
-                match! accepted with
-                | Ok client ->
-                    let! _ = handle client |> Flow.ensuring (close client) |> Flow.ensuring leave |> Flow.fork
-                    ()
-                | Error _ ->
-                    // One client that failed does not end the service. The pause is for a computer out of connections.
-                    do! leave |> Flow.orDie
-                    do! Flow.sleep (TimeSpan.FromMilliseconds 100.)
+                let! client = accepted
+                let! _ = handle client |> Flow.ensuring (close client) |> Flow.ensuring leave |> Flow.fork
+                ()
         }
         |> Flow.scoped
 
     /// <summary>Closes a connection before its scope does. Closing twice does nothing.</summary>
     let close (connection: Connection) : Flow<'env, 'error, unit> = Flow.sync connection.Close
 
+    /// <summary>
+    /// Finds out when the other computer has gone without closing the connection, as when it loses power or a cable is
+    /// pulled. When nothing arrived for this long the system asks whether it is still there, and without an answer to
+    /// three questions the connection is lost, after twice this time at most.
+    /// </summary>
+    /// <remarks>
+    /// It works in whole seconds, and does nothing on a local connection. It says that the other computer answers, not
+    /// that its program does, so a request still needs a time limit, such as <c>Flow.timeout</c>.
+    /// </remarks>
+    let keepAlive (quiet: TimeSpan) (connection: Connection) : Flow<'env, NetworkError, unit> =
+        if quiet < TimeSpan.FromSeconds 1. || quiet > TimeSpan.FromHours 9. then
+            invalidArg (nameof quiet) "The quiet time is from one second to nine hours."
+
+        Flow.attemptBlocking (fun _ -> connection.KeepAlive quiet)
+        |> Flow.recover (fun error -> Flow.fail (NetworkError.ConnectionLost error.Message))
+
     /// <summary>Sends bytes. Interrupting it can leave the other side with a part of them.</summary>
     let send (bytes: byte array) (connection: Connection) : Flow<'env, NetworkError, unit> =
         connection.Send bytes |> Flow.localEnv ignore
+
+    /// Refuses a second reader. The flag is set inside what is ensured, so an interruption cannot leave it behind.
+    let private reading (connection: Connection) (work: Flow<'env, NetworkError, 'value>) =
+        Flow.delay (fun () ->
+            let isReading = ref false
+
+            flow {
+                isReading.Value <- connection.StartReading()
+
+                if isReading.Value then
+                    return! work
+                else
+                    return! Flow.die (InvalidOperationException "Another fiber is reading from this connection. Only one can.")
+            }
+            |> Flow.ensuring (Flow.sync (fun () -> if isReading.Value then connection.StopReading())))
 
     /// Waits for more bytes. False when the other side has closed the connection.
     let private more (connection: Connection) =
@@ -400,6 +496,7 @@ module Network =
             let! some = if inbox.Count > 0 then Flow.succeed true else more connection
             return if some then Some(inbox.Take inbox.Count) else None
         }
+        |> reading connection
 
     /// <summary>
     /// Receives exactly this many bytes. <c>None</c> when the other side closed the connection before the first of them.
@@ -419,6 +516,7 @@ module Network =
             elif inbox.Count = 0 then return None
             else return! Flow.fail cutOff
         }
+        |> reading connection
 
     let private utf8 = UTF8Encoding(false, true)
 
@@ -461,13 +559,34 @@ module Network =
             else
                 return! Flow.fail cutOff
         }
+        |> reading connection
+
+    let private stream receive (connection: Connection) : FlowStream<'env, NetworkError, 'value> =
+        FlowStream.unfoldFlow (fun () -> receive connection |> Flow.map (Option.map (fun value -> value, ()))) ()
+
+    /// <summary>
+    /// The bytes as they arrive, until the other side closes the connection. The pieces are not messages.
+    /// </summary>
+    /// <remarks>It reads when the next piece is asked for, so a slow program makes the sender wait.</remarks>
+    let chunks (connection: Connection) : FlowStream<'env, NetworkError, byte array> = stream receive connection
+
+    /// <summary>
+    /// The lines that arrive, each of at most <c>maxBytes</c>, until the other side closes the connection.
+    /// </summary>
+    /// <remarks>
+    /// It reads when the next line is asked for, so a slow program makes the sender wait. A stream that stops early
+    /// leaves the lines after it for the next read.
+    /// </remarks>
+    let lines (maxBytes: int) (connection: Connection) : FlowStream<'env, NetworkError, string> =
+        stream (readLine maxBytes) connection
 
 /// <summary>A network inside one test: connections go to the listeners of the same <c>TestNetwork</c>.</summary>
 type TestNetwork() =
-    let listeners = Dictionary<Endpoint, Queue<Connection>>()
+    let listeners = Dictionary<Endpoint, Queue<Connection option>>()
+    let mutable clients = 0
 
     /// Two ends of one connection. What one sends, the other receives.
-    let pair () : Flow<unit, NetworkError, Connection * Connection> =
+    let pair endpoint : Flow<unit, NetworkError, Connection * Connection> =
         flow {
             let! forward = Queue.unbounded ()
             let! back = Queue.unbounded ()
@@ -475,7 +594,14 @@ type TestNetwork() =
             let! otherTurn = Semaphore.make 1
             let gone = NetworkError.ConnectionLost "the connection is closed"
 
-            let ending (inward: Queue<byte array option>) (outward: Queue<byte array option>) turn (mine: bool ref) (theirs: bool ref) =
+            let client = Endpoint.Tcp("client", 49152 + Interlocked.Increment &clients)
+
+            let remoteOfClient =
+                match endpoint with
+                | Endpoint.Local _ -> endpoint
+                | Endpoint.Tcp _ -> client
+
+            let ending remote (inward: Queue<byte array option>) (outward: Queue<byte array option>) turn (mine: bool ref) (theirs: bool ref) =
                 let ended = ref false
 
                 let receive =
@@ -502,18 +628,18 @@ type TestNetwork() =
                         Queue.tryOffer None outward |> ignore
                         Queue.tryOffer None inward |> ignore
 
-                Connection(receive, send, close, turn)
+                Connection(remote, ignore, receive, send, close, turn)
 
             let left, right = ref false, ref false
-            return ending back forward turn left right, ending forward back otherTurn right left
+            return ending endpoint back forward turn left right, ending remoteOfClient forward back otherTurn right left
         }
 
     let connect endpoint =
         flow {
             match lock listeners (fun () -> listeners.TryGetValue endpoint) with
             | true, waiting ->
-                let! mine, theirs = pair ()
-                let! _ = Queue.offer theirs waiting
+                let! mine, theirs = pair endpoint
+                let! _ = Queue.offer (Some theirs) waiting
                 return mine
             | false, _ -> return! Flow.fail (NetworkError.ConnectFailed(endpoint, "nothing is listening there"))
         }
@@ -535,8 +661,21 @@ type TestNetwork() =
 
             match chosen with
             | Some chosen ->
-                let close () = lock listeners (fun () -> listeners.Remove chosen |> ignore)
-                return Listener(chosen, Dequeue.take waiting, close)
+                let close () =
+                    lock listeners (fun () -> listeners.Remove chosen |> ignore)
+                    Queue.tryOffer None waiting |> ignore
+
+                let accept =
+                    flow {
+                        match! Dequeue.take waiting with
+                        | Some connection -> return connection
+                        | None ->
+                            // Whoever accepts next is told too.
+                            Queue.tryOffer None waiting |> ignore
+                            return! Flow.fail (NetworkError.ConnectionLost "the listener is closed")
+                    }
+
+                return Listener(chosen, accept, close)
             | None -> return! Flow.fail (NetworkError.ListenFailed(endpoint, "something is listening there already"))
         }
 
