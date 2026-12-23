@@ -47,8 +47,5 @@ Each finding has a kind, and some kinds read a level:
 use `enforce` (report as an error) or `guide` (report as Info while callers migrate). The two checks are Quick and
 Full; a [checkpoint](../check-in-ci.html#a-checkpoint) is a stricter Full build.
 
-Use `allow`/`warn`/`deny`/`forbid` only for levels, Error/Warning/Info only for printed severity, Block/Guide/Info
-only for kinds, and `enforce`/`guide` only for capabilities.
-
 No rule offers an automatic fix except `raise-in-flow` (for a standalone `raise`) and `stale-allow` (removing a
 directive on its own line). The others change behaviour, and only you know the right choice.

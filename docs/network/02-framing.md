@@ -11,14 +11,23 @@ read and write messages.
 
 ## Send one message
 
-The smallest framing is a length prefix. `Framing.encode` adds the prefix; `Framing.decode` reads the length, then
-the body, and strips the prefix:
+With a length prefix, each message is sent with its length in front. Both sides use the same framing:
 
 ```fsharp
 open Axial.Network
 
+/// Two bytes of length, then a message of at most 1,024 bytes.
 let lengthPrefixed = Framing.lengthPrefixed LengthPrefix.TwoBytesBigEndian 1024
+
+let ask (question: byte array) (connection: Connection) : Flow<unit, NetworkError, byte array option> =
+    flow {
+        do! connection |> Network.writeFrame lengthPrefixed question
+        return! connection |> Network.readFrame lengthPrefixed
+    }
 ```
+
+`Framing.encode` and `Framing.decode` do the same work without a connection. The third argument of `decode` is how many
+of the bytes an earlier `decode` has examined:
 
 ```fsharp run
 let encoded = Framing.encode lengthPrefixed "ping"B
