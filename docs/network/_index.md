@@ -19,9 +19,10 @@ lookup or serial lines.
 
 ## Guides
 
-1. [Connections](/network/network.html): serve clients, send and stream lines and bytes, notice lost connections, and
-   test without a port.
+1. [Send lines](/network/network.html): a server and a client that exchange lines.
+2. [Frames and messages](/network/framing.html): choose where a message ends, and read or write messages.
+3. [Handle failures](/network/problems.html): limits, lost connections, retries, and tests without a port.
 
 ## Reference
 
-The generated [Network API](xref:M:Axial.Network.Network.connect) lists connections, listeners and error types.
+The [Network API](/network/api/Axial.Network.NetworkModule.html) lists the operations by task.
