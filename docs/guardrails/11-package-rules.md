@@ -26,7 +26,7 @@ field and the fake, and files that implement the service can claim it. A package
 ```
 
 Findings are reported as `raw-effect`. No file can claim a package rule. An
-[allowance](allowances-and-notes.html) permits one call, unless the level is `forbid`.
+[allowance](fix-or-allow.html) permits one call, unless the level is `forbid`.
 
 ## Metadata
 

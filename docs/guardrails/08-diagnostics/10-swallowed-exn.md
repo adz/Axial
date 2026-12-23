@@ -50,7 +50,7 @@ let acknowledged () =
 ```
 
 The finding stays visible as Info with the reason. A note above `with` is misplaced. Without a note, the finding is
-an error at a [checkpoint](../allowances-and-notes.html#checkpoints).
+an error at a [checkpoint](../fix-or-allow.html#checkpoints).
 
 A host project that must catch everything at its boundary can be listed under
 [`[exemptions] swallowed-exn`](../policy-file.html#exempt-a-host-project-from-a-concurrency-rule).
