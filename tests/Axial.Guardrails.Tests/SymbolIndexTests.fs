@@ -52,6 +52,9 @@ module SymbolIndexTests =
     [<Fact>]
     let ``indexes and their captured contexts are collectible`` () =
         let references = [ for _ in 1 .. 12 -> abandonedIndex () ]
+        // A thread that has just finished with a context can still refer to it, so the newest one is not judged.
+        // A cache that retains them holds all.
+        abandonedIndex () |> ignore
         for _ in 1 .. 3 do
             GC.Collect(2, GCCollectionMode.Forced, true, true)
             GC.WaitForPendingFinalizers()
