@@ -25,4 +25,4 @@ lookup or serial lines.
 
 ## Reference
 
-The [Network API](/network/api/Axial.Network.NetworkModule.html) lists the operations by task.
+The [Network API](/network/api/Axial.Network.Network.html) lists the operations by task.
