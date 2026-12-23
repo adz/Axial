@@ -35,11 +35,3 @@ Run it with `dotnet run --project examples/Axial.TortureTest -- laws 100`.
 | Cleanup ran exactly once, after its acquire | A scoped resource is released once, after it was acquired, whether its scope ended by success, failure, or interruption. |
 | Every defect was reported exactly once | No defect is lost and none is reported twice, across race and timeout discards, joins, interrupts, and scope closes. |
 | Interruption is never swallowed by recover or fold | `recover` and `fold` handle typed failures only: a source that was interrupted never becomes a success. |
-
-## What it found
-
-Two runtime bugs, fixed in 0.17.0, each pinned by a test:
-
-- A timeout around a scoped fork could not stop a flow waiting in `Fiber.join`, so a child that never ended hung the
-  timeout forever. Interrupting a join now stops the wait, not the fiber.
-- An unjoined fiber that died with several defects reported only the first as unobserved.
