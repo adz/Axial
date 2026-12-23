@@ -83,4 +83,4 @@ SUPPRESSION  tests/Axial.Tests/RunOnTests.fs	1	// axial-note guessed-wait:force 
 SUPPRESSION  tests/Axial.Tests/WorkflowSchedulingTests.fs	1	// axial-note guessed-wait:suspend inside cleanup to prove scope shutdown awaits asynchronous finalizers.
 SUPPRESSION  tests/Axial.Tests/WorkflowStreamTests.fs	1	// axial-note guessed-wait:stagger completions to exercise replenishment of the bounded parallel window.
 SUPPRESSION  tests/Axial.Tests/WorkflowStreamTests.fs	1	// axial-note guessed-wait:stagger worker completion to exercise batch ordering and its concurrency bound.
-REVIEWED_POINT  024749b596daaa94059d05b849734a7cd48a29af
+REVIEWED_POINT  68307ca5e782ee145b8f26001dbbc4788b7fb9a0
