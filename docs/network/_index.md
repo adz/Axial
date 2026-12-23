@@ -14,11 +14,13 @@ dotnet add package Axial.Network
 ```
 
 A connection and a listener belong to the scope that opened them and close with it. `TestNetwork` connects the clients
-and servers of one test in memory. The package needs .NET 8 or later. It does not offer UDP or TLS.
+and servers of one test in memory. The package needs .NET 8 or later. It does not offer UDP, TLS, name
+lookup or serial lines.
 
 ## Guides
 
-1. [Connections](/network/network.html): serve clients, send lines and bytes, handle errors, and test without a port.
+1. [Connections](/network/network.html): serve clients, send and stream lines and bytes, notice lost connections, and
+   test without a port.
 
 ## Reference
 

@@ -8,6 +8,21 @@ slices validate it.
 The repository/package split is complete. Sequence the FlowStream proving work and these package slices only when a
 concrete application needs them.
 
+## What exists
+
+`Axial.Network` (0.19.0) is the TCP and local proving slice: `connect`, `listen`, `accept`, `serve`, `readLine`,
+`receiveExactly`, the streams `lines` and `chunks`, `keepAlive`, `Connection.Remote` and `TestNetwork`. It differs from the
+sketch below on purpose:
+
+- One small service with `Connect` and `Listen` over an `Endpoint` value, and no option builders.
+- Reads return arrays that the connection buffers. Reading into the caller's memory waits for a measured need.
+- Two readers at once are a defect. `serve` fails when accepting fails, and does not retry.
+- No `Framing` functions. The message grammar designed for dotelm is meant to take their place, after dotelm uses it: one
+  description, from which readers and writers in F# are made.
+
+Not there, and waiting for a program that needs it: TLS, UDP, name lookup, interfaces, half-close, socket paths of one's
+own, listening on every address of a name, connection options other than keep-alive, `Axial.Serial`.
+
 ## Outcome
 
 Build a regular family of Flow satellite packages for byte transports, framed protocols, Network, Serial, WebSocket,

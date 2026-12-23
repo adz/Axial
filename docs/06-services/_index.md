@@ -14,6 +14,7 @@ Other packages build on these capabilities and have their own guides and API ref
 - [FileSystem](/filesystem/): file and directory access, streaming traversal, atomic writes, and the append log.
 - [Configuration](/configuration/): layered environment, argument, JSON, browser, and host configuration.
 - [WebSocket](/websocket/): typed WebSocket client sessions.
+- [Network](/network/): connections between programs on one computer and over TCP.
 - [Process](/process/): external process composition and streaming.
 - [HTTP](/http/): typed requests, responses, and reliability.
 

@@ -17,6 +17,7 @@ runtime.
 | `Axial.Console` | Yes | Yes | Yes | Console service; JavaScript behavior is limited to facilities supplied by the host console. |
 | `Axial.FileSystem` | Yes | API only | API only | The live filesystem implementation is .NET-only. Supply a JavaScript implementation explicitly if needed. |
 | `Axial.HttpClient` | Yes | No | No | The live `HttpClient` implementation is .NET-only. The package is not packed for Fable. |
+| `Axial.Network` (experimental) | Yes | No | No | Local connections and TCP, on .NET 8 or later. The package is not packed for Fable. |
 | `Axial.Process` | Yes | API only | API only | Process plans are portable; live child-process execution is .NET-only. |
 | `Axial.Hosting` | Yes | No | No | Standalone .NET and Microsoft Generic Host integration. |
 | `Axial.Hosting.Node` | No | Yes | No | Node signals, arguments, exit code, and `process.env`. |
@@ -28,7 +29,7 @@ runtime.
 | `Axial.Guardrails` | — | — | — | Build-time FSharp.Analyzers.SDK analyzer (`net8.0`). Runs during compilation of any project, including Fable ones, to flag direct ambient effects; not a runtime dependency. |
 | `Axial.Tool` (experimental) | — | — | — | .NET tool (`net8.0`) that installs the `axial` command: `axial init`, `axial check`, `axial check --full` and policy review for `Axial.Guardrails`. Install with `dotnet tool install Axial.Tool`; not a project dependency. |
 
-Each guide installs the package it teaches at first use: [Configuration](/configuration/), [Console](/console/console.html), [FileSystem](/filesystem/filesystem.html) and [Files](/filesystem/files.html), [WebSocket](/websocket/websocket.html), [Process](/process/), [HttpClient](/http/), [Hosting](/hosting/) ([Node](/hosting/node.html) and [Browser](/hosting/browser.html) for Fable), [Telemetry](/telemetry/index.html), and [Elmish flows](/elmish/elmish.html).
+Each guide installs the package it teaches at first use: [Configuration](/configuration/), [Console](/console/console.html), [FileSystem](/filesystem/filesystem.html) and [Files](/filesystem/files.html), [WebSocket](/websocket/websocket.html), [Network](/network/network.html), [Process](/process/), [HttpClient](/http/), [Hosting](/hosting/) ([Node](/hosting/node.html) and [Browser](/hosting/browser.html) for Fable), [Telemetry](/telemetry/index.html), and [Elmish flows](/elmish/elmish.html).
 
 ## Requirements
 

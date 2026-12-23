@@ -103,7 +103,7 @@ It is .NET focused. JavaScript means Fable-generated JavaScript. JVM, JS, and Na
 - [x] Expand `Axial.Process` into a practical process service package covering commands and pipelines, environment and working-directory configuration, structured and streaming output, cancellation, exit handling, typed errors, live tests, scripts, and user guides.
 - [x] Add explicit process timeout/deadline configuration and tests (`Process.timeout` / DSL `timeout` on `ProcessSpec`, enforced via `Flow.timeout` with `ProcessError.TimedOut` and process-tree termination; live integration test in `ProcessServiceTests`).
 - [x] Decided not to add an Avalonia example app (T7, 2026-11-27): gitkay and LogDug are the Avalonia applications, and the UI-dispatcher part is `Axial.ElmishFlows`'s host-supplied `Post`.
-- [ ] Design `Axial.Network` after the core v1 service/layer surface is stable.
+- [x] First `Axial.Network` (0.19.0): local connections and TCP. What it leaves out is listed in `current-ideas/flow-transport-packages.md`.
 - [x] Decide whether telemetry needs explicit service contracts under a future telemetry package: it remains runtime instrumentation through `Axial.Telemetry` — see `decisions/README.md` (2026-07-14). Logging stays the explicit `ILog` service.
 - [x] Define telemetry-service composition with annotations, `ActivitySource`, `Microsoft.Extensions.Logging`, layers, and host-provider boundaries — not applicable; no telemetry service contracts are introduced per the decision above.
 

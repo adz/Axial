@@ -129,7 +129,7 @@
       "projects": [
         "src/Axial.Network/Axial.Network.fsproj"
       ],
-      "fSharpPrelude": "open System\nopen System.IO\nopen System.Threading\nopen System.Threading.Tasks\nopen Axial\nopen Axial.Console\nopen Axial.FileSystem\nopen Axial.Hosting\nopen Axial.Hosting.Browser\nopen Axial.Hosting.Node\nopen Axial.State\nopen Axial.Telemetry\nopen Axial.Telemetry.JavaScript\nopen Axial.WebSocket"
+      "fSharpPrelude": "open System\nopen System.IO\nopen System.Threading\nopen System.Threading.Tasks\nopen Axial\nopen Axial.Console\nopen Axial.FileSystem\nopen Axial.Hosting\nopen Axial.Hosting.Browser\nopen Axial.Hosting.Node\nopen Axial.State\nopen Axial.Telemetry\nopen Axial.Telemetry.JavaScript\nopen Axial.Network"
     },
     {
       "id": "hosting",
