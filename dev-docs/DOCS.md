@@ -29,6 +29,35 @@ Do not commit generated API pages. Update source comments or `docs/api/` enrichm
 - Name APIs and behavior directly. Prefer short executable examples to restating signatures.
 - Fence F# examples with `fsharp`.
 
+## Style
+
+- Lead with what a thing does and when to use it. No stories, no history of bugs, no persuasion.
+- Use second person, present tense, and active voice. Put the condition before the instruction, and keep one idea
+  per sentence, at most about 25 words.
+- Number a sequence of actions, one action per step, each step starting with a verb. Put reference facts in tables;
+  introduce each table and code block with a sentence.
+- Use sentence-case headings. Start a task heading with a verb ("Limit a request"); make a concept heading a noun
+  phrase.
+- Use one word for one thing on every page. Define a term where it is first used. Set names, files, and commands in
+  code font.
+- Make link text say where the link goes. Drop "simply", "easy", "just", "please", "obviously", idioms, and
+  metaphors.
+- Use `must` for required, `can` for possible, and `might` for possible-but-uncertain. Avoid `may` and `should`,
+  which can mean two things.
+- Give every public member a summary that starts with a third-person verb ("Sends", "Returns"), its parameters,
+  what it returns, when it fails, and an example unless the signature shows its use. The example shows a real use,
+  not `Flow.succeed 1`.
+
+### Page shape
+
+- A page answers one question and introduces at most about three new ideas. Put the simplest complete use first,
+  then options, then edge cases and internals; a reader who stops halfway has something that works.
+- A page uses only ideas from earlier pages, or explains one in a sentence with a link. It never needs a later page.
+- Every idea has one home page; other pages say it in one sentence and link there.
+- Guides stay under about 600 words of prose and six sections. Reference pages can be longer and are made to be
+  searched.
+- A guide teaches one path and leaves the complete list of options to reference.
+
 ## Examples that run
 
 Every example should run and show or check its result. Prefer, in order:
