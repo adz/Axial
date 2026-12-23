@@ -1,0 +1,11 @@
+<Project>
+  <!-- Without the analyzers nothing reports raw effects, and a build says nothing about that. Axial.Guardrails sets
+       AxialGuardrailsEnabled, so it is empty only when that package is missing. -->
+  <PropertyGroup>
+    <MSBuildWarningsNotAsErrors>$(MSBuildWarningsNotAsErrors);AXIALGR002</MSBuildWarningsNotAsErrors>
+  </PropertyGroup>
+  <Target Name="AxialGuardrailsMissing" BeforeTargets="CoreCompile" Condition="'$(MSBuildProjectExtension)' == '.fsproj' and '$(AxialGuardrailsEnabled)' == ''">
+    <Warning Code="AXIALGR002"
+             Text="This project uses Axial without Axial.Guardrails, so raw effects in it are not reported. Add the package with 'dotnet add package Axial.Guardrails', or set the property AxialGuardrailsEnabled to false." />
+  </Target>
+</Project>

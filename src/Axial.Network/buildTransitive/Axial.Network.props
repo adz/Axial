@@ -1,0 +1,7 @@
+<Project>
+  <!-- Referencing Axial.Network turns on its Axial.Guardrails guardrail; its rules ship in Axial.Guardrails.
+       Remove it with <AxialGuardrail Remove="Axial.Network" /> to opt out of that package-specific rule set. -->
+  <ItemGroup>
+    <AxialGuardrail Include="Axial.Network" />
+  </ItemGroup>
+</Project>

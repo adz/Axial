@@ -76,6 +76,16 @@ Typed WebSocket client sessions, sends, receives, and errors.
 
 [Read the WebSocket documentation →](/websocket/)
 
+## Axial.Network
+
+`Axial.Network`
+
+Maturity: Experimental
+
+Connections between programs on one computer and over TCP, with typed errors and an in-memory network for tests.
+
+[Read the Network documentation →](/network/)
+
 ## Axial.Hosting
 
 `Axial.Hosting`, `Axial.Hosting.AspNetCore`, `Axial.Hosting.GenHttp`, `Axial.Hosting.Node`, `Axial.Hosting.Browser`
@@ -125,6 +135,7 @@ Build-time effect-boundary analysis and the `axial` policy CLI.
 | `Axial.Console` | Incubating | The console service (`IConsole`). | [Console](/console/console.html) |
 | `Axial.FileSystem` | Incubating | The file-system service (`IFileSystem`) plus streaming traversal, atomic writes, and the append log. | [File system](/filesystem/filesystem.html) · [Files](/filesystem/files.html) |
 | `Axial.WebSocket` | Experimental | Typed WebSocket client workflows. | [WebSocket](/websocket/websocket.html) |
+| `Axial.Network` | Experimental | The network service (`INetwork`): local connections and TCP. | [Network](/network/network.html) |
 | `Axial.Hosting` | Experimental | .NET and Microsoft Generic Host integration. | [Hosting](/hosting/) |
 | `Axial.Hosting.Node` | Experimental | Node.js signals, arguments, exit code, and environment. | [Node](/hosting/node.html) |
 | `Axial.Hosting.Browser` | Experimental | Browser ownership and `AbortSignal` integration. | [Browser](/hosting/browser.html) |

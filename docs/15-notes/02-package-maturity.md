@@ -31,3 +31,4 @@ A real application is in active use outside this repository. Currently gitkay an
 | `Axial.Telemetry` | Experimental | No qualifying application |
 | `Axial.Telemetry.JavaScript` | Experimental | No qualifying application |
 | `Axial.WebSocket` | Experimental | No qualifying application |
+| `Axial.Network` | Experimental | No qualifying application |

@@ -36,6 +36,7 @@ projects=(
   "src/Axial.FileSystem/Axial.FileSystem.fsproj"
   "src/Axial.HttpClient/Axial.HttpClient.fsproj"
   "src/Axial.WebSocket/Axial.WebSocket.fsproj"
+  "src/Axial.Network/Axial.Network.fsproj"
   "src/Axial.Process/Axial.Process.fsproj"
   "src/Axial.Configuration/Axial.Configuration.fsproj"
   "src/Axial.Hosting/Axial.Hosting.fsproj"

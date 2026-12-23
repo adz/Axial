@@ -114,7 +114,8 @@ let builtInCapabilities: Capability list =
       service "filesystem" "Axial.FileSystem" "IFileSystem" "IHasFileSystem" "FileSystem: IFileSystem" "FileSystem.readAllText path" "FileSystem.live" "TestFileSystem()"
       service "process" "Axial.Process" "IProcess" "IHasProcess" "Process: IProcess" "cmd $\"git status\" |> Process.run" "Process.live fileSystem console" "Process.test ()"
       service "http" "Axial.HttpClient" "IHttp" "IHasHttp" "Http: IHttp" "Http.get url |> Http.send" "Http.live sharedClient" "TestHttp()"
-      service "websocket" "Axial.WebSocket" "IWebSocket" "IHasWebSocket" "WebSocket: IWebSocket" "WebSocket.connect url" "WebSocket.live ()" "TestWebSocket inbound" ]
+      service "websocket" "Axial.WebSocket" "IWebSocket" "IHasWebSocket" "WebSocket: IWebSocket" "WebSocket.connect url" "WebSocket.live ()" "TestWebSocket inbound"
+      service "network" "Axial.Network" "INetwork" "IHasNetwork" "Network: INetwork" "Network.connect (Network.tcp \"localhost\" 502)" "Network.live" "TestNetwork()" ]
 
 let private builtInRuleTable: EffectRule list =
     [ rule "random.new" CoreGuardrail "random" (ConstructorOf "System.Random")
@@ -317,6 +318,19 @@ let private builtInRuleTable: EffectRule list =
 
       rule "websocket.new-client" "Axial.WebSocket" "websocket" (ConstructorOf "System.Net.WebSockets.ClientWebSocket")
           "constructs a WebSocket outside the mockable service boundary" "Axial.WebSocket IWebSocket service"
+      rule "network.tcp-client" "Axial.Network" "network" (ConstructorOf "System.Net.Sockets.TcpClient")
+          "opens a TCP connection directly, bypassing the explicit network service" "Axial.Network's INetwork service"
+      rule "network.tcp-listener" "Axial.Network" "network" (ConstructorOf "System.Net.Sockets.TcpListener")
+          "listens for TCP connections directly, bypassing the explicit network service" "Axial.Network's INetwork service"
+      rule "network.pipe-client" "Axial.Network" "network" (ConstructorOf "System.IO.Pipes.NamedPipeClientStream")
+          "opens a named pipe directly, bypassing the explicit network service" "Axial.Network's INetwork service"
+      rule "network.pipe-server" "Axial.Network" "network" (ConstructorOf "System.IO.Pipes.NamedPipeServerStream")
+          "listens on a named pipe directly, bypassing the explicit network service" "Axial.Network's INetwork service"
+      rule "network.socket" "Axial.Network" "network" (ConstructorOf "System.Net.Sockets.Socket")
+          "opens a socket directly, bypassing the explicit network service" "Axial.Network's INetwork service; for a socket it does not offer, a file that claims the network capability"
+      rule "network.udp-client" "Axial.Network" "network" (ConstructorOf "System.Net.Sockets.UdpClient")
+          "opens a UDP socket directly, bypassing the explicit network service" "a file that claims the network capability; Axial.Network does not offer UDP yet"
+
       rule "http.new-client" "Axial.HttpClient" "http" (ConstructorOf "System.Net.Http.HttpClient")
           "constructs HttpClient directly, which exhausts sockets when repeated and cannot be replaced in tests"
           "Axial.HttpClient's IHttp service (Http.live with one shared HttpClient)" ]

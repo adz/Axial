@@ -47,6 +47,9 @@
   <ItemGroup Condition="Exists('$(MSBuildProjectDirectory)/buildTransitive/$(MSBuildProjectName).props')">
     <None Include="$(MSBuildProjectDirectory)/buildTransitive/$(MSBuildProjectName).props" Pack="true" PackagePath="buildTransitive/" Visible="false" />
   </ItemGroup>
+  <ItemGroup Condition="Exists('$(MSBuildProjectDirectory)/buildTransitive/$(MSBuildProjectName).targets')">
+    <None Include="$(MSBuildProjectDirectory)/buildTransitive/$(MSBuildProjectName).targets" Pack="true" PackagePath="buildTransitive/" Visible="false" />
+  </ItemGroup>
 
   <!--
     This repository references its packages as projects, so their buildTransitive props never import here. Every
@@ -60,5 +63,6 @@
     <AxialGuardrail Include="Axial.Process" />
     <AxialGuardrail Include="Axial.HttpClient" />
     <AxialGuardrail Include="Axial.WebSocket" />
+    <AxialGuardrail Include="Axial.Network" />
   </ItemGroup>
 </Project>

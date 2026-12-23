@@ -1,0 +1,290 @@
+namespace Axial.Tests
+
+open System
+open System.Text
+open Axial
+open Axial.Network
+open Xunit
+
+module NetworkTests =
+    type Env =
+        { Network: INetwork }
+
+        interface IHasNetwork with
+            member this.Network = this.Network
+
+    /// Every kind of network that a program can use, so that the one for tests behaves as the real ones do.
+    let private setting kind =
+        match kind with
+        | "local" -> { Network = Network.live }, Network.local ("axial-test-" + Guid.NewGuid().ToString "N")
+        | "tcp" -> { Network = Network.live }, Network.tcp "127.0.0.1" 0
+        | "tcp by name" -> { Network = Network.live }, Network.tcp "localhost" 0
+        | _ -> { Network = TestNetwork() }, Network.tcp "server" 0
+
+    let private run env (workflow: Flow<Env, NetworkError, 'value>) =
+        workflow |> Flow.timeout (TimeSpan.FromSeconds 20.) (NetworkError.ConnectionLost "the test took too long") |> Flow.scoped |> Flow.run env
+
+    let private answer connection = Network.readLine 1000 connection
+
+    let private echo connection : Flow<Env, Never, unit> =
+        flow {
+            let mutable isOpen = true
+
+            while isOpen do
+                match! answer connection with
+                | Some line -> do! Network.writeLine ("you said " + line) connection
+                | None -> isOpen <- false
+        }
+        |> Flow.recover (fun _ -> Flow.succeed ())
+
+    let private expect expected (exit: Exit<'value, NetworkError>) = Assert.Equal<Exit<'value, NetworkError>>(expected, exit)
+
+    [<Theory; InlineData "local"; InlineData "tcp"; InlineData "tcp by name"; InlineData "test">]
+    let ``many clients talk to one server at once`` kind =
+        let env, place = setting kind
+
+        flow {
+            let! listener = Network.listen place
+            let! server = listener |> Network.serve 50 echo |> Flow.fork
+
+            let client number =
+                flow {
+                    let! connection = Network.connect listener.Endpoint
+                    do! connection |> Network.writeLine $"{number} é"
+                    let! first = answer connection
+                    do! connection |> Network.writeLine "again"
+                    let! second = answer connection
+                    return first, second
+                }
+                |> Flow.scoped
+
+            let! answers = [ 1..20 ] |> List.map client |> Flow.sequencePar
+            do! Fiber.interrupt server |> Flow.ignore
+            return answers
+        }
+        |> run env
+        |> expect (Exit.Success [ for number in 1..20 -> Some $"you said {number} é", Some "you said again" ])
+
+    [<Theory; InlineData "local"; InlineData "tcp"; InlineData "test">]
+    let ``bytes arrive whole, whatever the pieces they were sent in`` kind =
+        let env, place = setting kind
+
+        flow {
+            let! listener = Network.listen place
+            let! client = Network.connect listener.Endpoint
+            let! server = Network.accept listener
+            for piece in [ "ab"; "c\r"; "\nde"; "f"; "last\n" ] do
+                do! client |> Network.send (Encoding.UTF8.GetBytes piece)
+            let! line = answer server
+            let! bytes = Network.receiveExactly 3 server
+            let! rest = answer server
+            do! Network.close client
+            let! ending = answer server
+            let! none = Network.receiveExactly 1 server
+            return line, bytes, rest, ending, none
+        }
+        |> run env
+        |> expect (Exit.Success(Some "abc", Some "def"B, Some "last", None, None))
+
+    [<Theory; InlineData "local"; InlineData "tcp"; InlineData "test">]
+    let ``a line that is too long, cut off or not text is an error`` kind =
+        let sending (bytes: byte array) =
+            let env, place = setting kind
+
+            flow {
+                let! listener = Network.listen place
+                let! client = Network.connect listener.Endpoint
+                let! server = Network.accept listener
+                do! client |> Network.send bytes
+                do! Network.close client
+                return! Network.readLine 5 server
+            }
+            |> run env
+
+        sending "12345\n"B |> expect (Exit.Success(Some "12345"))
+        sending "123456\n"B |> expect (Exit.Failure(Cause.Fail(NetworkError.LineTooLong 5)))
+        sending "1234567890"B |> expect (Exit.Failure(Cause.Fail(NetworkError.LineTooLong 5)))
+        sending [| 0xFFuy; 10uy |] |> expect (Exit.Failure(Cause.Fail NetworkError.NotText))
+
+        // The other side keeps the connection open and never ends its line.
+        let env, place = setting kind
+
+        flow {
+            let! listener = Network.listen place
+            let! client = Network.connect listener.Endpoint
+            let! server = Network.accept listener
+            do! client |> Network.send "1234567890"B
+            return! Network.readLine 5 server
+        }
+        |> Flow.timeout (TimeSpan.FromSeconds 5.) NetworkError.NotText
+        |> run env
+        |> expect (Exit.Failure(Cause.Fail(NetworkError.LineTooLong 5)))
+
+        match sending "123"B with
+        | Exit.Failure(Cause.Fail(NetworkError.ConnectionLost _)) -> ()
+        | other -> Assert.Fail $"Expected a lost connection: {string other}"
+
+    [<Theory; InlineData "local"; InlineData "tcp"; InlineData "test">]
+    let ``connecting to nobody is an error, and so it is after the listener has gone`` kind =
+        let env, place = setting kind
+
+        flow {
+            let! gone = Network.listen place |> Flow.map _.Endpoint |> Flow.scoped
+            return! Network.connect gone |> Flow.ignore
+        }
+        |> run env
+        |> function
+            | Exit.Failure(Cause.Fail(NetworkError.ConnectFailed _)) -> ()
+            | other -> Assert.Fail $"Expected a refused connection: {string other}"
+
+    [<Theory; InlineData "local"; InlineData "tcp"; InlineData "test">]
+    let ``an interrupted read loses nothing`` kind =
+        let env, place = setting kind
+
+        flow {
+            let! listener = Network.listen place
+            let! client = Network.connect listener.Endpoint
+            let! server = Network.accept listener
+            do! client |> Network.send "first ha"B
+            // Reads the first half, waits for the rest, and is stopped while it waits.
+            let! stopped = answer server |> Flow.timeoutOption (TimeSpan.FromMilliseconds 200.) |> Flow.map Option.flatten
+            do! client |> Network.send "lf\n"B
+            let! line = answer server
+            return stopped, line
+        }
+        |> run env
+        |> expect (Exit.Success(None, Some "first half"))
+
+    [<Theory; InlineData "local"; InlineData "tcp"; InlineData "test">]
+    let ``stopping a server stops its clients' handlers and closes their connections`` kind =
+        let env, place = setting kind
+        let cleaned = ref 0
+
+        flow {
+            let! listener = Network.listen place
+            let! arrived = Queue.unbounded ()
+
+            let handle connection : Flow<Env, Never, unit> =
+                flow {
+                    let! _ = Queue.offer () arrived
+                    do! answer connection |> Flow.ignore |> Flow.recover (fun _ -> Flow.succeed ())
+                }
+                |> Flow.ensuring (Flow.sync (fun () -> Threading.Interlocked.Increment cleaned |> ignore))
+
+            let! server = listener |> Network.serve 10 handle |> Flow.fork
+            let! first = Network.connect listener.Endpoint
+            let! second = Network.connect listener.Endpoint
+            do! Dequeue.take arrived
+            do! Dequeue.take arrived
+            do! Fiber.interrupt server |> Flow.ignore
+            let! firstEnd = answer first
+            let! secondEnd = answer second
+            return cleaned.Value, firstEnd, secondEnd
+        }
+        |> run env
+        |> expect (Exit.Success(2, None, None))
+
+    [<Theory; InlineData "local"; InlineData "tcp"; InlineData "test">]
+    let ``a full server lets the next client in when one leaves`` kind =
+        let env, place = setting kind
+
+        flow {
+            let! listener = Network.listen place
+            let! _ = listener |> Network.serve 1 echo |> Flow.fork
+            let! first = Network.connect listener.Endpoint
+            do! first |> Network.writeLine "one"
+            let! one = answer first
+            let! second = Network.connect listener.Endpoint
+            do! second |> Network.writeLine "two"
+            let! early = answer second |> Flow.timeoutOption (TimeSpan.FromMilliseconds 200.) |> Flow.map Option.flatten
+            do! Network.close first
+            let! two = answer second
+            return one, early, two
+        }
+        |> run env
+        |> expect (Exit.Success(Some "you said one", None, Some "you said two"))
+
+    [<Theory; InlineData "tcp"; InlineData "test">]
+    let ``a taken port is an error`` kind =
+        let env, place = setting kind
+
+        flow {
+            let! listener = Network.listen place
+            return! Network.listen listener.Endpoint |> Flow.ignore
+        }
+        |> run env
+        |> function
+            | Exit.Failure(Cause.Fail(NetworkError.ListenFailed _)) -> ()
+            | other -> Assert.Fail $"Expected a taken port: {string other}"
+
+    [<Theory; InlineData "local"; InlineData "tcp"; InlineData "test">]
+    let ``using a closed connection is an error`` kind =
+        let env, place = setting kind
+
+        flow {
+            let! listener = Network.listen place
+            let! client = Network.connect listener.Endpoint
+            do! Network.close client
+            do! Network.close client
+            return! client |> Network.writeLine "hello"
+        }
+        |> run env
+        |> function
+            | Exit.Failure(Cause.Fail(NetworkError.ConnectionLost _)) -> ()
+            | other -> Assert.Fail $"Expected a lost connection: {string other}"
+
+    [<Fact>]
+    let ``connecting to a computer that does not answer can be stopped`` () =
+        // An address kept for documentation: nothing answers there.
+        let env, _ = setting "tcp"
+
+        Network.connect (Network.tcp "192.0.2.1" 502)
+        |> Flow.ignore
+        |> Flow.timeout (TimeSpan.FromMilliseconds 300.) (NetworkError.ConnectionLost "gave up")
+        |> run env
+        |> function
+            // A computer without a network refuses at once.
+            | Exit.Failure(Cause.Fail(NetworkError.ConnectionLost "gave up" | NetworkError.ConnectFailed _)) -> ()
+            | other -> Assert.Fail $"Expected to give up: {string other}"
+
+    [<Theory; InlineData "local"; InlineData "tcp"; InlineData "test">]
+    let ``clients that leave at once do not end the service`` kind =
+        let env, place = setting kind
+
+        flow {
+            let! listener = Network.listen place
+
+            for _ in 1..5 do
+                do! Network.connect listener.Endpoint |> Flow.ignore |> Flow.scoped
+
+            let! _ = listener |> Network.serve 2 echo |> Flow.fork
+            let! client = Network.connect listener.Endpoint
+            do! client |> Network.writeLine "still there?"
+            return! answer client
+        }
+        |> run env
+        |> expect (Exit.Success(Some "you said still there?"))
+
+    [<Theory; InlineData "local"; InlineData "tcp"; InlineData "test">]
+    let ``lines sent by several fibers at once do not mix`` kind =
+        let env, place = setting kind
+        let long = 300_000
+
+        flow {
+            let! listener = Network.listen place
+            let! client = Network.connect listener.Endpoint
+            let! server = Network.accept listener
+            let! sending =
+                [ 'a' .. 'h' ]
+                |> List.map (fun letter -> client |> Network.writeLine (String(letter, long)))
+                |> Flow.sequencePar
+                |> Flow.fork
+            let! lines = Flow.sequence [ for _ in 'a' .. 'h' -> Network.readLine long server ]
+            do! Fiber.join sending |> Flow.ignore
+            return lines |> List.choose id |> List.sort
+        }
+        |> run env
+        |> function
+            | Exit.Success lines ->
+                Assert.True((lines = [ for letter in 'a' .. 'h' -> String(letter, long) ]), "The lines were mixed")
+            | other -> Assert.Fail(string other)

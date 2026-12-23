@@ -37,6 +37,7 @@ module PolicyLock =
         "blocking.task-result"; "blocking.task-result-outside"; "blocking.task-wait"; "blocking.value-task-result"; "clock.datetime"
         "clock.datetimeoffset"; "clock.local-timezone"; "clock.stopwatch"; "clock.task-delay"; "clock.tick-count"; "console.any"; "console.printf"; "console.streams"; "environment.processor-count"
         "environment.state"; "filesystem.directory"; "filesystem.file"; "filesystem.watcher"; "guid.new"; "http.new-client"
+        "network.pipe-client"; "network.pipe-server"; "network.socket"; "network.tcp-client"; "network.tcp-listener"; "network.udp-client"
         "process.start"; "random.cryptographic"; "random.new"; "scope.run"; "sleep.thread"; "websocket.new-client" ]
 
     let private relative root path = Path.GetRelativePath(root, path).Replace('\\','/')

@@ -17,6 +17,7 @@ public sealed class ShippedAssemblyTests
         ("Axial.FileSystem", ["net8.0", "netstandard2.1"]),
         ("Axial.HttpClient", ["net8.0", "netstandard2.1"]),
         ("Axial.WebSocket", ["net8.0", "netstandard2.1"]),
+        ("Axial.Network", ["net8.0"]),
         ("Axial.Process", ["net8.0", "netstandard2.1"]),
         ("Axial.Configuration", ["net8.0", "netstandard2.1"]),
         ("Axial.Hosting", ["net8.0", "netstandard2.1"]),

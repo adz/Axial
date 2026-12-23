@@ -16,6 +16,10 @@ dotnet add package Axial.Guardrails
 
 The package sets itself up. It runs on every `dotnet build` and `dotnet test`.
 
+An F# project that references Axial and not `Axial.Guardrails` gets the warning `AXIALGR002`, because nothing reports raw
+effects in it. The warning never fails a build. Set `<AxialGuardrailsEnabled>false</AxialGuardrailsEnabled>` in a project
+that needs no analysis.
+
 Install the `axial` command as a local tool, so the repository pins its version, and create the policy files:
 
 ```bash

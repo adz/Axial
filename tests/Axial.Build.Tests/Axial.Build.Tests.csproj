@@ -12,6 +12,7 @@
     <ProjectReference Include="../../src/Axial.FileSystem/Axial.FileSystem.fsproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../../src/Axial.HttpClient/Axial.HttpClient.fsproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../../src/Axial.WebSocket/Axial.WebSocket.fsproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../../src/Axial.Network/Axial.Network.fsproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../../src/Axial.Process/Axial.Process.fsproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../../src/Axial.Configuration/Axial.Configuration.fsproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../../src/Axial.Hosting/Axial.Hosting.fsproj" ReferenceOutputAssembly="false" />

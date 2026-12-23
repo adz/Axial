@@ -265,6 +265,7 @@ poll
 - **[Axial.Console](/console/)**: standard streams, redirection state, and terminal control as an explicit service.
 - **[Axial.Configuration](/configuration/)**: layered environment, command-line, JSON, and browser configuration decoded by a Reified schema.
 - **[Axial.WebSocket](/websocket/)**: typed WebSocket client sessions, sends, receives, and errors.
+- **[Axial.Network](/network/)**: connections between programs on one computer and over TCP, with an in-memory network for tests.
 - **[Axial.Hosting](/hosting/)**: host adapters for Generic Host, ASP.NET Core, GenHttp, Node, browsers, and service managers.
 - **[Axial.ElmishFlows](/elmish/)**: Elmish 5 commands and subscriptions backed by flows.
 - **[Axial.Telemetry](/telemetry/)**: .NET and Fable JavaScript tracing, fiber spans, metrics, and dumps.

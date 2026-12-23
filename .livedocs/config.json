@@ -12,7 +12,8 @@
     "src/Axial.Hosting.Browser/Axial.Hosting.Browser.fsproj",
     "src/Axial.Telemetry/Axial.Telemetry.fsproj",
     "src/Axial.Telemetry.JavaScript/Axial.Telemetry.JavaScript.fsproj",
-    "src/Axial.WebSocket/Axial.WebSocket.fsproj"
+    "src/Axial.WebSocket/Axial.WebSocket.fsproj",
+    "src/Axial.Network/Axial.Network.fsproj"
   ],
   "repoUrl": "https://github.com/adz/Axial",
   "siteName": "Axial",
@@ -117,6 +118,16 @@
       "path": "websocket",
       "projects": [
         "src/Axial.WebSocket/Axial.WebSocket.fsproj"
+      ],
+      "fSharpPrelude": "open System\nopen System.IO\nopen System.Threading\nopen System.Threading.Tasks\nopen Axial\nopen Axial.Console\nopen Axial.FileSystem\nopen Axial.Hosting\nopen Axial.Hosting.Browser\nopen Axial.Hosting.Node\nopen Axial.State\nopen Axial.Telemetry\nopen Axial.Telemetry.JavaScript\nopen Axial.WebSocket"
+    },
+    {
+      "id": "network",
+      "title": "Axial.Network",
+      "source": "docs/network",
+      "path": "network",
+      "projects": [
+        "src/Axial.Network/Axial.Network.fsproj"
       ],
       "fSharpPrelude": "open System\nopen System.IO\nopen System.Threading\nopen System.Threading.Tasks\nopen Axial\nopen Axial.Console\nopen Axial.FileSystem\nopen Axial.Hosting\nopen Axial.Hosting.Browser\nopen Axial.Hosting.Node\nopen Axial.State\nopen Axial.Telemetry\nopen Axial.Telemetry.JavaScript\nopen Axial.WebSocket"
     },
