@@ -111,7 +111,7 @@ module ApiTests =
             Assert.Contains("Fails with the supplied typed error", text)
             Assert.Contains("timed-out flow is interrupted", text)
             Assert.Contains("timeoutToOk", text)
-            Assert.True(text.Split('\n').Length <= 42, text))
+            Assert.True(text.Split('\n').Length <= 25, text))
 
     [<Fact>]
     let ``api shows a generic function with constraints from the DLL`` () =
@@ -131,7 +131,8 @@ module ApiTests =
             Assert.True((code = 0), out + err)
             Assert.Contains("Flow.timeout", out)
             Assert.Contains("Flow.map", out)
-            Assert.Contains("Fails with the supplied typed error", out)
+            Assert.True(out.Length < 8192, string out.Length)
+            Assert.Contains("timeout:", out)
             let code, out, err = runIn env root [ "api"; "Axial.Network" ]
             Assert.True((code = 0), out + err)
             Assert.Contains("Network.readFrame", out)
@@ -170,7 +171,8 @@ module ApiTests =
             let hits = text.Split('\n', StringSplitOptions.RemoveEmptyEntries) |> Array.filter (fun line -> line.Contains " : ")
             Assert.InRange(hits.Length, 1, 10)
             Assert.Contains("timeout", text.ToLowerInvariant())
-            Assert.Contains(hits, fun line -> line.Contains "Flow.timeout"))
+            Assert.Contains(hits, fun line -> line.Contains "Flow.timeout")
+            Assert.Contains(hits |> Array.truncate 3, fun line -> line.Contains "Flow.timeout"))
 
     [<Fact>]
     let ``api unknown name exits 1 with nearest names and no project exits 2 with what it looked for`` () =

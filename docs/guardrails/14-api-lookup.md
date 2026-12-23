@@ -18,19 +18,21 @@ Pass a member name:
 dotnet axial api Flow.timeout
 ```
 
-The result includes the F# signature with argument names and constraints, the package and version, the member's
-documentation, and similar names in the same module. A long output stops at about 40 lines.
+The result includes the F# signature with argument names and constraints, the package and version, the example before
+the remarks, and similar names sharing the member's stem. The output stops at 25 lines and keeps three sentences of
+remarks; pass `--full` for all remarks. When compiled metadata cannot tell a parameterless value from a unit-taking
+function, or cannot show F# equality/comparison constraints, the output says so instead of guessing.
 
 ## List a module or package
 
-Pass a module name or package id to list its functions, one line each:
+Pass a module name or package id to list its functions, grouped by name stem:
 
 ```sh
 dotnet axial api Flow
 dotnet axial api Axial.Network
 ```
 
-Each line has the full name, signature, and the first sentence of its documentation.
+A module listing stays under 8 KB: each group is one short line of full names.
 
 ## Search names and comments
 
@@ -40,7 +42,9 @@ Use `--find` to search member names and documentation text:
 dotnet axial api --find "time limit"
 ```
 
-There are at most 10 hits, best match first. Use `--json` on any form for the `axial.api.v1` JSON result.
+There are at most 10 hits, best match first. Every word counts, names rank before summaries and rarer words rank
+higher; related words such as `deadline` and `timeout` or `safely` and `atomic` match each other. `...Async` and
+`...With` twins collapse to one line. Use `--json` on any form for the `axial.api.v1` JSON result.
 
 ## Choose the version
 
