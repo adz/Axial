@@ -68,8 +68,19 @@ module Process =
             | _ -> string value
 #endif
 
-    /// Creates a one-command process specification from an executable and already-separated arguments.
-    /// Example: Process.commandArgs "git" [ "status"; "--short" ] |&gt; Process.toFlow
+    /// <summary>Creates a one-command process specification from an executable and already-separated arguments.</summary>
+    /// <remarks>Nothing starts until the specification is run, for example with <c>Process.run</c> or
+    /// <c>Process.toFlow</c>. Arguments are passed to the executable as a list and never through a shell. Use
+    /// <c>Process.command</c> to build a command from an interpolated template that tokenizes each hole as one
+    /// argument.</remarks>
+    /// <param name="fileName">The executable path or name.</param>
+    /// <param name="arguments">The arguments, one string each.</param>
+    /// <returns>A <c>ProcessCommand</c> that describes the command.</returns>
+    /// <example>
+    /// <code>
+    /// let status = Process.commandArgs "git" [ "status"; "--short" ]
+    /// </code>
+    /// </example>
     let commandArgs fileName arguments =
         if String.IsNullOrWhiteSpace fileName then
             invalidArg (nameof fileName) "A command file name cannot be empty."
@@ -789,6 +800,17 @@ module Process =
                     |> Flow.localEnv (fun _ -> ())
             })
 
+    /// <summary>Turns a process specification or command into a flow that runs it and returns its result.</summary>
+    /// <remarks>The flow needs the process service, so its environment must implement <c>IHasProcess</c>. It does not
+    /// start anything until the flow runs. It fails with <c>ProcessError</c> for a start failure, a non-zero exit code
+    /// that the success-code policy does not allow, or a timeout.</remarks>
+    /// <param name="source">A <c>ProcessSpec</c>, <c>ProcessCommand</c>, or <c>ProcessStream</c> to run.</param>
+    /// <returns>A flow that runs the process and returns its <c>ProcessResult</c>.</returns>
+    /// <example>
+    /// <code>
+    /// let status = Process.commandArgs "git" [ "status" ] |&gt; Process.toFlow
+    /// </code>
+    /// </example>
     let inline toFlow source =
         toFlowSpecification (toSpecification source)
 
@@ -834,6 +856,11 @@ module Process =
     /// A flow that fails with <c>ProcessError.ShellOpenRejected</c> for a refused target and
     /// <c>ProcessError.StartFailed</c> when the opener cannot be started.
     /// </returns>
+    /// <example>
+    /// <code>
+    /// let reveal = Process.shellOpen "https://example.com"
+    /// </code>
+    /// </example>
     let shellOpen<'env when 'env :> IHasProcess> (target: string) : Flow<'env, ProcessError, unit> =
         flow {
             match ProcessLaunchTarget.validate target with
@@ -1088,7 +1115,17 @@ module Process =
         static member RunWith(environment: 'env, workflow: Flow<'env, 'error, 'value>) =
             Runner.TryRunWith(environment, workflow) |> unwrapRun
 
-    /// Runs with live services and returns the value; raises ProcessRunException on failure.
+    /// <summary>Runs a process with the live process and console services, returning the result.</summary>
+    /// <remarks>It is the short form for scripts, tests, and application entry points. On a typed failure, defect, or
+    /// interruption it raises <c>ProcessRunException</c>; use <c>Process.tryRun</c> to keep the <c>Exit</c> instead,
+    /// and <c>Process.runWith</c> to supply the environment.</remarks>
+    /// <param name="source">A <c>ProcessSpec</c>, <c>ProcessCommand</c>, or flow to run.</param>
+    /// <returns>The process result, or the flow's value.</returns>
+    /// <example>
+    /// <code>
+    /// let stdout = Process.commandArgs "echo" [ "hello" ] |&gt; Process.run |&gt; _.StdOut
+    /// </code>
+    /// </example>
     let inline run (source: ^source) : ^result =
         ((^source or Runner): (static member Run: ^source -> ^result) source)
 
@@ -1096,7 +1133,17 @@ module Process =
     let inline runWith (environment: 'env) (source: ^source) : ^result =
         ((^source or Runner): (static member RunWith: 'env * ^source -> ^result) (environment, source))
 
-    /// Runs with live services and returns Exit, including typed failures and interruptions.
+    /// <summary>Runs a process with the live process and console services, returning the whole <c>Exit</c>.</summary>
+    /// <remarks>Like <c>Process.run</c>, but a typed failure, defect, or interruption is a value in <c>Exit.Failure</c>
+    /// rather than a raised <c>ProcessRunException</c>. Use <c>Process.tryRunWith</c> to supply the environment.</remarks>
+    /// <param name="source">A <c>ProcessSpec</c>, <c>ProcessCommand</c>, or flow to run.</param>
+    /// <returns>The process result or flow value as an <c>Exit</c>.</returns>
+    /// <example>
+    /// <code>
+    /// let outcome = Process.commandArgs "echo" [ "hello" ] |&gt; Process.tryRun
+    /// // Exit.Success result, or Exit.Failure cause — no exception
+    /// </code>
+    /// </example>
     let inline tryRun (source: ^source) : ^result =
         ((^source or Runner): (static member TryRun: ^source -> ^result) source)
 
