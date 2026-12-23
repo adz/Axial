@@ -29,6 +29,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="Framing.fs" />
     <Compile Include="Network.fs" AxialCapability="network" />
   </ItemGroup>
 

@@ -9,6 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="FramingTests.fs" />
     <Compile Include="NetworkTests.fs" />
   </ItemGroup>
 
