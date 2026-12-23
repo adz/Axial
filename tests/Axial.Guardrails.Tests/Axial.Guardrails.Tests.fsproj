@@ -29,7 +29,13 @@
     <Compile Include="InitTests.fs" />
     <Compile Include="PolicyLockTests.fs" />
     <Compile Include="PolicyReviewTests.fs" />
-    <Compile Include="PackagePropsTests.fs" />
+    <Compile Include="PackageBuild.fs" />
+    <Compile Include="PackageModeTests.fs" />
+    <Compile Include="PackageFullCheckTests.fs" />
+    <Compile Include="PackageFailureTests.fs" />
+    <Compile Include="PackagePolicyTests.fs" />
+    <Compile Include="PackageStampTests.fs" />
+    <Compile Include="PackageCacheTests.fs" />
     <Compile Include="MissingGuardrailsTests.fs" />
     <Compile Include="FastModeTests.fs" />
     <!-- Before the last file: a test SDK Exe runs the last file's top-level values only from its entry point. -->
