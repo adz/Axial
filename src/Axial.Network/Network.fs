@@ -45,7 +45,7 @@ type NetworkError =
         | ConnectFailed(endpoint, reason) -> $"Cannot connect to {string endpoint}: {reason}"
         | ListenFailed(endpoint, reason) -> $"Cannot listen on {string endpoint}: {reason}"
         | ConnectionLost reason -> $"The connection was lost: {reason}"
-        | LineTooLong maxBytes -> $"The other side sent a line of more than {maxBytes} bytes"
+        | LineTooLong maxBytes -> $"The other side sent a line of more than {string maxBytes} bytes"
         | NotText -> "The other side sent a line that is not UTF-8 text"
 
 /// Bytes that arrived and were not asked for yet. What is added stays until it is taken, so an interrupted read loses
