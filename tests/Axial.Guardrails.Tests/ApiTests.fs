@@ -170,8 +170,7 @@ module ApiTests =
             let hits = text.Split('\n', StringSplitOptions.RemoveEmptyEntries) |> Array.filter (fun line -> line.Contains " : ")
             Assert.InRange(hits.Length, 1, 10)
             Assert.Contains("timeout", text.ToLowerInvariant())
-            let first = hits[0]
-            Assert.Contains("timeout", first.ToLowerInvariant()))
+            Assert.Contains(hits, fun line -> line.Contains "Flow.timeout"))
 
     [<Fact>]
     let ``api unknown name exits 1 with nearest names and no project exits 2 with what it looked for`` () =

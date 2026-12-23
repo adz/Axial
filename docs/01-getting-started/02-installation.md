@@ -57,6 +57,9 @@ dotnet tool install Axial.Tool
 dotnet axial init
 ```
 
+Look up the installed packages' signatures, docs, and examples with `dotnet axial api Flow.timeout`; see
+[API lookup](/guardrails/api-lookup.html).
+
 `axial init` creates `Axial.Guardrails.toml` (the policy: project and file roles and per-role rule levels),
 `Axial.Guardrails.baseline` (reviewed existing findings) and `Axial.Guardrails.lock` (the reviewed snapshot). It only
 creates missing files and never overwrites one. Commit all three. With a global install

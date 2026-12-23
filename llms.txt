@@ -1,5 +1,7 @@
 # Axial documentation
 
+Look up Axial API signatures and docs for the installed version with `dotnet axial api Flow.timeout` (or `dotnet axial api Flow`, `dotnet axial api --find "time limit"`); do not guess names or argument order.
+
 Package maturity ratings and application evidence: `/notes/package-maturity.html`.
 
 Package guides: `/configuration/`, `/console/`, `/filesystem/`, `/websocket/`, `/network/`, `/hosting/`, `/elmish/`, `/telemetry/`, and `/guardrails/`.

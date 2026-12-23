@@ -1,5 +1,7 @@
 # Axial: LLM context
 
+Look up Axial API signatures, docs, and examples for the installed version with `dotnet axial api Flow.timeout`, list a module with `dotnet axial api Flow`, or search with `dotnet axial api --find "time limit"`; do not guess names or argument order.
+
 ## Product boundary
 
 - `Flow<'env,'error,'value>` is a cold workflow description with explicit dependencies and typed expected failures.

@@ -232,7 +232,42 @@ Capabilities (services that own raw APIs):
             printfn "Choose GitHub, GitLab, Bitbucket, or Other."
             promptCi ()
 
-    let private init asJson selectedCi =
+    let private agentsStart = "<!-- axial:api:start -->"
+    let private agentsEnd = "<!-- axial:api:end -->"
+    let private agentsBlock =
+        agentsStart + "\n" +
+        "## Axial API\n" +
+        "Before writing Axial code, look up each function you are not sure of with `dotnet axial api NAME` (module: `dotnet axial api Flow`; search: `dotnet axial api --find \"time limit\"`); do not guess.\n" +
+        agentsEnd
+
+    let private ensureAgentsSection repo =
+        let path = Path.Combine(repo, "AGENTS.md")
+        if not (File.Exists path) then
+            match writeNew path (agentsBlock + Environment.NewLine) with
+            | Ok () -> "created"
+            | Error error -> raise (IOException error)
+        else
+            let text = File.ReadAllText path
+            let startIndex = text.IndexOf(agentsStart, StringComparison.Ordinal)
+            let endIndex = if startIndex >= 0 then text.IndexOf(agentsEnd, startIndex, StringComparison.Ordinal) else -1
+            let updated =
+                if startIndex >= 0 && endIndex >= 0 then
+                    text.Substring(0, startIndex) + agentsBlock + text.Substring(endIndex + agentsEnd.Length)
+                elif startIndex >= 0 || endIndex >= 0 then
+                    raise (IOException "AGENTS.md has an incomplete axial API marker section; repair the markers before running init --agents.")
+                else
+                    let separator =
+                        if text.Length = 0 then ""
+                        elif text.EndsWith("\n\n", StringComparison.Ordinal) then ""
+                        elif text.EndsWith("\n", StringComparison.Ordinal) then "\n"
+                        else "\n\n"
+                    text + separator + agentsBlock + Environment.NewLine
+            if updated = text then "reused"
+            else
+                File.WriteAllText(path, updated)
+                "reused"
+
+    let private init asJson selectedCi agents =
         let repo = root()
         let config = Path.Combine(repo, ConfigName)
         let lock = Path.Combine(repo, LockName)
@@ -282,6 +317,10 @@ Capabilities (services that own raw APIs):
                     | Ok () -> created.Add baselineName
                     | Error error -> raise (IOException error)
                 else reused.Add baselineName
+                if agents then
+                    match ensureAgentsSection repo with
+                    | "created" -> created.Add "AGENTS.md"
+                    | _ -> reused.Add "AGENTS.md"
                 if File.Exists lock then
                     reused.Add LockName
                     finish true "Policy bootstrap is already complete. A person must still review and approve later policy changes."
@@ -358,9 +397,16 @@ Capabilities (services that own raw APIs):
         | ["check"; "--build"] -> check asJson true
         | ["check"; "--full"] -> fullCheck asJson "Release"
         | ["check"; "--full"; "--configuration"; configuration] when not (String.IsNullOrWhiteSpace configuration) -> fullCheck asJson configuration
-        | ["init"] -> init asJson None
-        | ["init"; "--ci"; host] when List.contains host ciHosts -> init asJson (Some host)
-        | "init"::_ -> emit asJson false "Usage: axial init [--ci github|gitlab|bitbucket|other] [--json]"
+        | "init"::rest ->
+            let rec parseInit (ci: string option) (agents: bool) = function
+                | [] -> Ok(ci, agents)
+                | "--ci"::host::tail when ci.IsNone && List.contains host ciHosts -> parseInit (Some host) agents tail
+                | "--agents"::tail when not agents -> parseInit ci true tail
+                | "--json"::tail -> parseInit ci agents tail
+                | _ -> Error "Usage: axial init [--ci github|gitlab|bitbucket|other] [--agents] [--json]"
+            match parseInit None false rest with
+            | Ok(ci, agents) -> init asJson ci agents
+            | Error error -> emit asJson false error
         | "policy"::"review"::rest ->
             let rec options (since: string option) checkOnly = function
                 | [] -> Ok (since, checkOnly)
@@ -387,6 +433,7 @@ Capabilities (services that own raw APIs):
                 | _ -> emit asJson false (policyWarning+"\nUsage: axial policy approve [--baseline-rule <id>] [--yes-i-reviewed] [--json]")
             options None false rest
         | ["policy";"baseline";"--rule";rule] -> baseline asJson rule
+        | "api"::rest -> Api.command (root()) asJson rest
         | ["capabilities"] ->
             let listed, problems = Capabilities.discover (root())
             if asJson then
