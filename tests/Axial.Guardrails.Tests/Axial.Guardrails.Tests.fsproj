@@ -30,6 +30,7 @@
     <Compile Include="PolicyLockTests.fs" />
     <Compile Include="PolicyReviewTests.fs" />
     <Compile Include="PackageBuild.fs" />
+    <Compile Include="ApiTests.fs" />
     <Compile Include="PackageModeTests.fs" />
     <Compile Include="PackageFullCheckTests.fs" />
     <Compile Include="PackageFailureTests.fs" />
