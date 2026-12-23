@@ -42,7 +42,7 @@ capabilities = ["src/App/Live/**"]
 Paths are relative to the repository root. `*` matches within one folder, `**` crosses folders, and `?` matches one
 character.
 
-## A capability file may call only what it owns
+## A capability file can call only what it owns
 
 The `capabilities` role does not allow raw calls by itself. A file gets permission by claiming a capability on its
 `Compile` item:
@@ -51,7 +51,7 @@ The `capabilities` role does not allow raw calls by itself. A file gets permissi
 <Compile Include="Live/LiveClock.fs" AxialCapability="clock" />
 ```
 
-`LiveClock.fs` may now read the system clock. It still may not read a file or an environment variable: it owns the
+`LiveClock.fs` can now read the system clock. It still cannot read a file or an environment variable: it owns the
 clock, not every effect. [Capabilities](capabilities.html) covers claims and defining your own.
 
 ## Rule levels
@@ -94,13 +94,13 @@ number you can watch.
 ## Rules in test projects
 
 Test projects run a smaller set of rules by default: `raw-effect`, `stale-allow`, `shared-fixture` and
-`guessed-wait`. Tests may start raw tasks, catch everything and drop tokens, so `raw-concurrency`, `swallowed-exn`,
+`guessed-wait`. Tests can start raw tasks, catch everything and drop tokens, so `raw-concurrency`, `swallowed-exn`,
 `cancel-none` and `dropped-work` skip them. Set the MSBuild property `AxialGuardrailsInTests` to `all` to run every
 rule there too. The project's role in the policy decides this, not `IsTestProject`.
 
 ## Exempt a host project from a concurrency rule
 
-A tool or service host may need raw threads or catch-all handlers. List its project under `[exemptions]`:
+A tool or service host can need raw threads or catch-all handlers. List its project under `[exemptions]`:
 
 ```toml
 [exemptions]

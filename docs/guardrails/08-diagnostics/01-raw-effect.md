@@ -9,7 +9,7 @@ description: Reports direct calls to the clock, files, randomness and other effe
 ## The problem
 
 A function that calls `File.ReadAllText` reads the disk in every test, and its signature does not say so. A function
-that calls `Random()` gives different answers each run, so a failing test may not fail again. Axial gives each of
+that calls `Random()` gives different answers each run, so a failing test might not fail again. Axial gives each of
 these effects a service that travels in the flow. Tests swap the service; the signature shows the dependency.
 
 ```fsharp
@@ -64,7 +64,7 @@ Two cases are allowed:
 ## Where raw calls belong
 
 A file that implements a service, or tests it against the real thing, claims the capability on its `Compile` item and
-may then call that capability's API:
+can then call that capability's API:
 
 ```xml
 <Compile Include="Live/Stripe.fs" AxialCapability="payments" />

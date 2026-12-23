@@ -15,7 +15,7 @@ for each rule and file, what happened:
 
 | Entry | Means |
 | --- | --- |
-| `ran` | The rule checked the file. It may have found nothing. |
+| `ran` | The rule checked the file. It might have found nothing. |
 | `skipped` | The rule could not check the file. The reason is included. |
 | `deferred to full` | A Fast build left this rule to Full. |
 | `excluded (generated)` | A file under `obj`, such as `AssemblyInfo.fs`. No rule checks it, because you cannot edit it. Keep your own sources outside `obj`. |

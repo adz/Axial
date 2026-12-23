@@ -35,7 +35,7 @@ A run that returns `Queue.makeScoped`, `Hub.makeScoped`, `Hub.subscribe`, or a c
 `makeBounded`, `makeBoundedWithExpiry` or `makeRec`.
 
 `Queue.make`, its `bounded`, `unbounded`, `dropping` and `sliding` forms, and `Hub.make` are not tied to a scope and
-may be returned.
+can be returned.
 
 The check sees direct calls and pipelines that end in a scoped constructor. It also checks result types, which
 catches cache flows built from parts, but not queues or hubs, whose type does not say whether they are scoped.

@@ -43,7 +43,7 @@ With the override, `$"{error}"`, `string error` and `%O` are safe. `%A` is not.
 
 - `x.ToString()`, `string x` and `$"{x}"` when `x` is a union, record, anonymous record or exception without a
   hand-written `ToString`, or FSharp.Core's `option`, `voption`, `list`, `Result`, `Choice`, `Map` or `Set`.
-- The same on a type parameter, which may turn out to be a union or record.
+- The same on a type parameter, which might turn out to be a union or record.
 - `%A` on anything but a primitive, even with a `ToString` override.
 - Those values boxed into `String.Format`, `String.Concat`, `StringBuilder.Append`, `TextWriter.Write`,
   `Console.Write`, `Trace.WriteLine` or `Debug.WriteLine`.

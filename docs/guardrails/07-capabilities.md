@@ -77,7 +77,7 @@ Mark each file that implements the service, or tests it against the real thing:
 <Compile Include="StripeSandboxTests.fs" AxialCapability="payments" />
 ```
 
-`Live/Stripe.fs` may call Stripe. It may not read `DateTimeOffset.UtcNow`: it owns payments, not every effect.
+`Live/Stripe.fs` can call Stripe. It cannot read `DateTimeOffset.UtcNow`: it owns payments, not every effect.
 
 Claims work the same for Axial's capabilities, and a file can claim several:
 

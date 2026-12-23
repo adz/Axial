@@ -44,12 +44,13 @@ for network in [ TestNetwork() :> INetwork; Network.live ] do
     if answer <> Exit.Success(Some "Hello Ada") then failwith (string answer)
 ```
 
-- `Network.tcp host port` is a TCP address. Port 0 lets the system choose one to listen on; `listener.Endpoint` holds
-  the choice.
-- The host `*` listens on every address of the computer. TCP is not encrypted, so anyone who can reach the port can
-  connect.
-- `Network.local name` stays on this computer and is open to the same user only. It is a named pipe, a Unix socket
-  on Linux and macOS.
+Build an address with one of three functions:
+
+| Address | Listens or connects to |
+| --- | --- |
+| `Network.tcp host port` | A TCP address. Port 0 lets the system choose one to listen on; `listener.Endpoint` holds the choice. |
+| `Network.tcp "*" port` | Every address of the computer. TCP is not encrypted, so anyone who can reach the port can connect. |
+| `Network.local name` | This computer only, open to the same user. It is a named pipe, a Unix socket on Linux and macOS. |
 
 `Network.serve` runs one fiber per client, up to the number you give, and closes the connection when its handler
 ends. Interrupting `serve` interrupts every handler and waits for its cleanup.

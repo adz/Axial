@@ -56,16 +56,16 @@ error raw-effect: This call reads the ambient system clock through System.DateTi
 The Axial guardrail asks for an explicit, mockable alternative: use Axial.IClock (Clock.now).
 ```
 
-Fix the finding by taking the clock from the environment:
+Fix the finding by taking the clock from the runtime, so a test can replace it:
 
 ```fsharp no-check reason="Deliberate finding in a separate consumer project, not part of the docs build"
 module Consumer
 
 open Axial
 
-let now () = flow {
+let isExpired (deadline: DateTimeOffset) = flow {
     let! now = Clock.now
-    return now
+    return now > deadline
 }
 ```
 

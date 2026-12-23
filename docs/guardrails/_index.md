@@ -19,7 +19,7 @@ let isExpired (deadline: DateTimeOffset) = DateTimeOffset.UtcNow > deadline
 Each finding names what to use instead:
 
 ```fsharp
-/// Fixed: the clock comes from the environment, so a test installs its own.
+/// Fixed: the clock comes from the runtime, so a test replaces it.
 let isExpired (deadline: DateTimeOffset) = flow {
     let! now = Clock.now
     return now > deadline
@@ -27,11 +27,11 @@ let isExpired (deadline: DateTimeOffset) = flow {
 ```
 
 The analyzer is optional. Core `Axial` needs no policy file, so you can prototype without it. Add it when the code
-settles, or when a coding agent writes it: an agent takes the shortcut a reviewer misses, and the build catches it
-every time.
+settles, or when a coding agent writes it.
 
 Other rules catch an exception raised inside `flow { }`, a `Task` that nothing owns, a dropped cancellation token,
-and a test that sleeps and hopes. The `axial` command, from the `Axial.Tool` package, manages the policy file.
+and a test that sleeps instead of waiting for a result. The `axial` command, from the `Axial.Tool` package, manages
+the policy file.
 
 ## Start here
 

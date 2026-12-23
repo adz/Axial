@@ -11,26 +11,29 @@ covers it.
 
 ## Fix the code
 
-Use the replacement the finding names. A raw clock read becomes `Clock.now`:
+Use the replacement the finding names. A raw clock read becomes an expiry check against `Clock.now`:
 
 ```fsharp
 // Reported.
-let now = DateTime.UtcNow
+let isExpired (deadline: DateTimeOffset) = DateTimeOffset.UtcNow > deadline
 
 // Fixed.
-let now = flow { let! now = Clock.now; return now }
+let isExpired (deadline: DateTimeOffset) = flow {
+    let! now = Clock.now
+    return now > deadline
+}
 ```
 
 ## Claim a capability
 
-A file that implements the service may call the raw API it owns. Mark the file with the capability on its `Compile`
+A file that implements the service can call the raw API it owns. Mark the file with the capability on its `Compile`
 item:
 
 ```xml
 <Compile Include="Live/LiveClock.fs" AxialCapability="clock" />
 ```
 
-`LiveClock.fs` may now read the system clock. It still may not read a file or an environment variable: it owns the
+`LiveClock.fs` can now read the system clock. It still cannot read a file or an environment variable: it owns the
 clock, not every effect. See [Capabilities](capabilities.html).
 
 ## Add an allowance
@@ -79,9 +82,8 @@ Which rules take an allowance or note:
 
 ## Checkpoints
 
-A checkpoint is a stricter build for CI and releases. Set `-p:AxialGuardrailsCheckpoint=true`, or run
-`dotnet axial check --full`, which sets it. At a checkpoint, a guide finding without a note is an error, and a
-malformed or stale note is an error. An ordinary build is not a checkpoint. See [Check in CI](check-in-ci.html).
+At a [checkpoint](check-in-ci.html#a-checkpoint), a guide finding without a note, and a malformed or stale note,
+are errors.
 
 ## Invalid comments
 

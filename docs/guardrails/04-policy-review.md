@@ -48,7 +48,7 @@ dotnet axial policy approve
 git commit Axial.Guardrails.lock -m "Review Guardrails policy"
 ```
 
-Approval records the current commit as reviewed. It checks no identity or signature. An agent may prepare policy
+Approval records the current commit as reviewed. It checks no identity or signature. An agent can prepare policy
 changes and run the review, but must not approve them.
 
 ## Gate a release
