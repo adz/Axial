@@ -37,8 +37,10 @@ type NetworkError =
     | ListenFailed of endpoint: Endpoint * reason: string
     /// An open connection broke, was closed on this side, or was closed by the other side in the middle of a message.
     | ConnectionLost of reason: string
-    /// The other side sent a longer line than <c>Network.readLine</c> allows.
-    | LineTooLong of maxBytes: int
+    /// A message is longer than the framing allows.
+    | MessageTooLong of maxBytes: int
+    /// A message does not fit its framing, or a header refused it.
+    | BadMessage of reason: string
     /// The other side sent a line that is not UTF-8.
     | NotText
 
@@ -47,7 +49,8 @@ type NetworkError =
         | ConnectFailed(endpoint, reason) -> $"Cannot connect to {string endpoint}: {reason}"
         | ListenFailed(endpoint, reason) -> $"Cannot listen on {string endpoint}: {reason}"
         | ConnectionLost reason -> $"The connection was lost: {reason}"
-        | LineTooLong maxBytes -> $"The other side sent a line of more than {string maxBytes} bytes"
+        | MessageTooLong maxBytes -> $"The message is longer than {string maxBytes} bytes"
+        | BadMessage reason -> $"The message is not valid: {reason}"
         | NotText -> "The other side sent a line that is not UTF-8 text"
 
 /// Bytes that arrived and were not asked for yet. What is added stays until it is taken, so an interrupted read loses
@@ -69,17 +72,19 @@ type internal Inbox() =
         Array.blit added 0 bytes (first + count) added.Length
         count <- count + added.Length
 
-    /// The place of a byte, looking from one that was not looked at before. -1 when it is not there.
-    member _.IndexOf(value: byte, from: int) =
-        match Array.IndexOf(bytes, value, first + from, count - from) with
-        | -1 -> -1
-        | at -> at - first
-
     member _.Take(length: int) =
         let taken = Array.sub bytes first length
         first <- first + length
         count <- count - length
+        if count = 0 then first <- 0
         taken
+
+    member _.View = ReadOnlySpan<byte>(bytes, first, count)
+
+    member _.Discard(length: int) =
+        first <- first + length
+        count <- count - length
+        if count = 0 then first <- 0
 
 /// <summary>
 /// An open connection. It closes when the scope that opened it closes, or earlier with <c>Network.close</c>.
@@ -486,6 +491,11 @@ module Network =
 
     let private cutOff = NetworkError.ConnectionLost "the other side closed it in the middle of a message"
 
+    let private messageError (error: FrameError) =
+        match error with
+        | FrameError.TooLong maxBytes -> NetworkError.MessageTooLong maxBytes
+        | FrameError.Bad reason -> NetworkError.BadMessage reason
+
     /// <summary>
     /// Receives the bytes that are there, and waits when there are none. <c>None</c> when the other side has closed the
     /// connection. TCP does not keep the borders between sends, so one receive can hold a part of a message or several.
@@ -498,32 +508,67 @@ module Network =
         }
         |> reading connection
 
+    let private readFrameResult (framing: Framing) (connection: Connection) : Flow<'env, NetworkError, byte array option> =
+        flow {
+            let inbox = connection.Inbox
+            let mutable lookedAt = 0
+            let mutable isOpen = true
+            let mutable outcome : Result<byte array option, NetworkError> option = None
+
+            while outcome.IsNone do
+                match Framing.decodeSpan framing inbox.View lookedAt with
+                | FrameResult.NeedMore seen ->
+                    lookedAt <- seen
+
+                    if isOpen then
+                        let! some = more connection
+                        isOpen <- some
+                    elif inbox.Count = 0 then
+                        outcome <- Some(Ok None)
+                    else
+                        outcome <- Some(Error cutOff)
+                | FrameResult.Message(message, used) ->
+                    inbox.Discard used
+                    outcome <- Some(Ok(Some message))
+                | FrameResult.Wrong error -> outcome <- Some(Error(messageError error))
+
+            match outcome.Value with
+            | Ok message -> return message
+            | Error error -> return! Flow.fail error
+        }
+
+    /// <summary>
+    /// Receives one message in the framing, without its stop or length prefix. <c>None</c> when the other side has
+    /// closed the connection between messages.
+    /// </summary>
+    /// <remarks>A message longer than the framing allows is an error as soon as that is known, before its bytes are
+    /// kept. Close the connection after an error: its place in the bytes is lost.</remarks>
+    let readFrame (framing: Framing) (connection: Connection) : Flow<'env, NetworkError, byte array option> =
+        readFrameResult framing connection |> reading connection
+
     /// <summary>
     /// Receives exactly this many bytes. <c>None</c> when the other side closed the connection before the first of them.
     /// </summary>
     let receiveExactly (count: int) (connection: Connection) : Flow<'env, NetworkError, byte array option> =
         if count < 0 then invalidArg (nameof count) "The number of bytes cannot be negative."
 
-        flow {
-            let inbox = connection.Inbox
-            let mutable isOpen = true
-
-            while isOpen && inbox.Count < count do
-                let! some = more connection
-                isOpen <- some
-
-            if inbox.Count >= count then return Some(inbox.Take count)
-            elif inbox.Count = 0 then return None
-            else return! Flow.fail cutOff
-        }
-        |> reading connection
+        if count = 0 then
+            reading connection (Flow.succeed (Some [||]))
+        else
+            readFrame (Framing.exactly count) connection
 
     let private utf8 = UTF8Encoding(false, true)
+
+    /// <summary>Sends one message in the framing, adding its stop or length prefix.</summary>
+    let writeFrame (framing: Framing) (message: byte array) (connection: Connection) : Flow<'env, NetworkError, unit> =
+        match Framing.encode framing message with
+        | Ok bytes -> send bytes connection
+        | Error error -> Flow.fail (messageError error)
 
     /// <summary>Sends a line of UTF-8 text and its line end.</summary>
     let writeLine (line: string) (connection: Connection) : Flow<'env, NetworkError, unit> =
         if line.Contains '\n' then invalidArg (nameof line) "A line cannot contain a line break."
-        send (utf8.GetBytes(line + "\n")) connection
+        writeFrame (Framing.line Int32.MaxValue) (utf8.GetBytes line) connection
 
     /// <summary>
     /// Receives a line of UTF-8 text, without its line end. <c>None</c> when the other side has closed the connection.
@@ -534,32 +579,13 @@ module Network =
         if maxBytes < 1 then invalidArg (nameof maxBytes) "The limit must be at least one byte."
 
         flow {
-            let inbox = connection.Inbox
-            let mutable seen = 0
-            let mutable ending = inbox.IndexOf(10uy, 0)
-            let mutable isOpen = true
-
-            while isOpen && ending < 0 && inbox.Count <= maxBytes do
-                seen <- inbox.Count
-                let! some = more connection
-                isOpen <- some
-                ending <- inbox.IndexOf(10uy, seen)
-
-            if ending > maxBytes || (ending < 0 && inbox.Count > maxBytes) then
-                return! Flow.fail (NetworkError.LineTooLong maxBytes)
-            elif ending >= 0 then
-                let bytes = inbox.Take(ending + 1)
-                let length = if ending > 0 && bytes[ending - 1] = 13uy then ending - 1 else ending
-
-                match (try Some(utf8.GetString(bytes, 0, length)) with :? DecoderFallbackException -> None) with
+            match! readFrame (Framing.line maxBytes) connection with
+            | None -> return None
+            | Some bytes ->
+                match (try Some(utf8.GetString bytes) with :? DecoderFallbackException -> None) with
                 | Some line -> return Some line
                 | None -> return! Flow.fail NetworkError.NotText
-            elif inbox.Count = 0 then
-                return None
-            else
-                return! Flow.fail cutOff
         }
-        |> reading connection
 
     let private stream receive (connection: Connection) : FlowStream<'env, NetworkError, 'value> =
         FlowStream.unfoldFlow (fun () -> receive connection |> Flow.map (Option.map (fun value -> value, ()))) ()
@@ -569,6 +595,16 @@ module Network =
     /// </summary>
     /// <remarks>It reads when the next piece is asked for, so a slow program makes the sender wait.</remarks>
     let chunks (connection: Connection) : FlowStream<'env, NetworkError, byte array> = stream receive connection
+
+    /// <summary>
+    /// The messages in the framing, until the other side closes the connection between messages.
+    /// </summary>
+    /// <remarks>
+    /// It reads when the next message is asked for, so a slow program makes the sender wait. A stream that stops early
+    /// leaves the messages after it for the next read.
+    /// </remarks>
+    let frames (framing: Framing) (connection: Connection) : FlowStream<'env, NetworkError, byte array> =
+        stream (readFrame framing) connection
 
     /// <summary>
     /// The lines that arrive, each of at most <c>maxBytes</c>, until the other side closes the connection.

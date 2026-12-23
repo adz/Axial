@@ -102,8 +102,8 @@ module NetworkTests =
             |> run env
 
         sending "12345\n"B |> expect (Exit.Success(Some "12345"))
-        sending "123456\n"B |> expect (Exit.Failure(Cause.Fail(NetworkError.LineTooLong 5)))
-        sending "1234567890"B |> expect (Exit.Failure(Cause.Fail(NetworkError.LineTooLong 5)))
+        sending "123456\n"B |> expect (Exit.Failure(Cause.Fail(NetworkError.MessageTooLong 5)))
+        sending "1234567890"B |> expect (Exit.Failure(Cause.Fail(NetworkError.MessageTooLong 5)))
         sending [| 0xFFuy; 10uy |] |> expect (Exit.Failure(Cause.Fail NetworkError.NotText))
 
         // The other side keeps the connection open and never ends its line.
@@ -118,11 +118,59 @@ module NetworkTests =
         }
         |> Flow.timeout (TimeSpan.FromSeconds 5.) NetworkError.NotText
         |> run env
-        |> expect (Exit.Failure(Cause.Fail(NetworkError.LineTooLong 5)))
+        |> expect (Exit.Failure(Cause.Fail(NetworkError.MessageTooLong 5)))
 
         match sending "123"B with
         | Exit.Failure(Cause.Fail(NetworkError.ConnectionLost _)) -> ()
         | other -> Assert.Fail $"Expected a lost connection: {string other}"
+
+    [<Theory; InlineData "local"; InlineData "tcp"; InlineData "test">]
+    let ``receiveExactly zero is an empty message without reading`` kind =
+        let env, place = setting kind
+
+        flow {
+            let! listener = Network.listen place
+            let! client = Network.connect listener.Endpoint
+            let! server = Network.accept listener
+            let! whileOpen = Network.receiveExactly 0 server
+            do! Network.close client
+            let! afterClose = Network.receiveExactly 0 server
+            return whileOpen, afterClose
+        }
+        |> run env
+        |> expect (Exit.Success(Some [||], Some [||]))
+
+    [<Fact>]
+    let ``writeLine refuses a carriage return at its end with a typed error`` () =
+        let env, place = setting "test"
+
+        flow {
+            let! listener = Network.listen place
+            let! _client = Network.connect listener.Endpoint
+            let! server = Network.accept listener
+            return! server |> Network.writeLine "hello\r"
+        }
+        |> run env
+        |> function
+            | Exit.Failure(Cause.Fail(NetworkError.BadMessage reason)) when reason.Contains("carriage return", StringComparison.OrdinalIgnoreCase) -> ()
+            | other -> Assert.Fail $"Expected a bad message about a carriage return: {string other}"
+
+    [<Fact>]
+    let ``a line stream drops a CR LF split between two sends`` () =
+        let env, place = setting "test"
+
+        flow {
+            let! listener = Network.listen place
+            let! client = Network.connect listener.Endpoint
+            let! server = Network.accept listener
+            do! client |> Network.send "first\r"B
+            do! client |> Network.send "\nsecond\n"B
+            do! Network.close client
+            let! lines = server |> Network.lines 100 |> FlowStream.runCollect
+            return lines
+        }
+        |> run env
+        |> expect (Exit.Success [ "first"; "second" ])
 
     [<Theory; InlineData "local"; InlineData "tcp"; InlineData "test">]
     let ``connecting to nobody is an error, and so it is after the listener has gone`` kind =
@@ -297,7 +345,7 @@ module NetworkTests =
             let! closed = Network.listen place |> Flow.scoped
             do! closed |> Network.serve 10 echo
         }
-        |> Flow.timeout (TimeSpan.FromSeconds 5.) (NetworkError.LineTooLong 0)
+        |> Flow.timeout (TimeSpan.FromSeconds 5.) (NetworkError.MessageTooLong 0)
         |> run env
         |> function
             | Exit.Failure(Cause.Fail(NetworkError.ConnectionLost _)) -> ()
@@ -342,6 +390,38 @@ module NetworkTests =
         }
         |> run env
         |> expect (Exit.Success([ "one"; "two" ], Some "three", [ "four" ]))
+
+    [<Theory; InlineData "local"; InlineData "tcp"; InlineData "test">]
+    let ``frames go both ways, and a close between messages differs from one in the middle`` kind =
+        let env, place = setting kind
+        let framing = Framing.lengthPrefixed LengthPrefix.TwoBytesBigEndian 100
+
+        flow {
+            let! listener = Network.listen place
+            let! client = Network.connect listener.Endpoint
+            let! server = Network.accept listener
+            do! client |> Network.writeFrame framing "one"B
+            do! server |> Network.writeFrame framing "two"B
+            let! fromClient = server |> Network.readFrame framing
+            let! fromServer = client |> Network.readFrame framing
+            do! client |> Network.writeFrame framing "three"B
+            let! streamed = server |> Network.frames framing |> FlowStream.take 1 |> FlowStream.runCollect
+            do! Network.close client
+            let! between = server |> Network.readFrame framing
+            let! client2 = Network.connect listener.Endpoint
+            let! server2 = Network.accept listener
+            do! client2 |> Network.send [| 0uy; 5uy; byte 'a' |]
+            do! Network.close client2
+            let! middle = server2 |> Network.readFrame framing |> Flow.map string |> Flow.recover (string >> Flow.succeed)
+            let! client3 = Network.connect listener.Endpoint
+            let! server3 = Network.accept listener
+            do! client3 |> Network.send [| 0uy; 200uy |]
+            do! Network.close client3
+            let! tooLong = server3 |> Network.readFrame framing |> Flow.map (fun _ -> "ok") |> Flow.recover (string >> Flow.succeed)
+            return fromClient, fromServer, streamed, between, middle.Contains "in the middle of a message", tooLong.Contains "longer than 100 bytes"
+        }
+        |> run env
+        |> expect (Exit.Success(Some "one"B, Some "two"B, [ "three"B ], None, true, true))
 
     [<Theory; InlineData "local"; InlineData "tcp"; InlineData "test">]
     let ``a stream of chunks has every byte, and one of lines fails on a cut-off line`` kind =
