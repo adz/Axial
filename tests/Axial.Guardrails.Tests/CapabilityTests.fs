@@ -245,7 +245,7 @@ module CapabilityTests =
         let file = builtIn "filesystem.file"
         test <@ file.Contains "`FileSystem: IFileSystem`" && file.Contains "IHasFileSystem" && file.Contains "TestFileSystem()" @>
         let clock = builtIn "clock.datetimeoffset"
-        test <@ clock.Contains "Clock.now" && clock.Contains "needs no environment change" @>
+        test <@ clock.Contains "Clock.now" && clock.Contains "needs no environment change" && clock.EndsWith "Run: dotnet axial api Clock.now." @>
         let uncovered = message (config.AllRules |> List.find (fun rule -> rule.Id = "dns.lookup"))
         test <@ uncovered.Contains "define a capability" && uncovered.Contains "\"any:System.Net.Dns\"" && uncovered.Contains "AxialCapability=" @>
         let blocking = builtIn "blocking.task-wait"

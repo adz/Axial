@@ -53,6 +53,16 @@ let judge (config: GuardrailConfig.Config) fileName (source: ISourceText) line (
             | Some allowed -> Allowance allowed
             | None -> Reported
 
+/// The Axial API to look up for a rule's replacement: the first `Module.member` in the replacement, or the
+/// capability's service type when the replacement names no member.
+let private replacementApi (rule: EffectRule) (capability: Capability option) =
+    let matched = System.Text.RegularExpressions.Regex.Match(rule.Replacement, @"(?<![A-Za-z0-9_])([A-Z][A-Za-z0-9_]*\.[a-z][A-Za-z0-9_']*)")
+    if matched.Success then Some matched.Value
+    else
+        capability
+        |> Option.map _.Service
+        |> Option.filter (fun name -> System.Text.RegularExpressions.Regex.IsMatch(name, @"^[A-Za-z_][A-Za-z0-9_']*$"))
+
 /// The finding text, written as an instruction to whoever edits the code: what to change and where.
 let advice (config: GuardrailConfig.Config) fileName (rule: EffectRule) =
     let capability = config.CapabilityOf rule
@@ -80,7 +90,11 @@ let advice (config: GuardrailConfig.Config) fileName (rule: EffectRule) =
             let names = owners |> List.map _.Name |> String.concat ", "
             $" This file claims the {names} capability, so it may call only that API; take what else it needs "
             + "as a parameter of its live implementation or through the environment."
-    $"This call {rule.Message}. {fix}{here}"
+    let command =
+        match replacementApi rule capability with
+        | Some api -> $" Run: dotnet axial api {api}."
+        | None -> ""
+    $"This call {rule.Message}. {fix}{here}{command}"
 
 /// The finding type of a guide-level capability: reported as information, never baselined or escalated.
 [<Literal>]
