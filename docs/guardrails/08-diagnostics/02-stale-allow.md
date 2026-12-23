@@ -28,7 +28,7 @@ let readNow () = Clock.now // axial-allow-raw-effect: (why: reads the real clock
 - A `raw-effect` allowance without `(gap: …)` or `(why: …)`, or one that tries to cover a whole file.
 - An allowance for a rule that takes none: `swallowed-exn`, `cancel-none`, `dropped-work`, `guessed-wait`,
   `task-surface`.
-- A note that is malformed, misplaced, stale or on a block finding. These warn, and are errors at a checkpoint.
+- A note that is malformed, misplaced, stale or on a Block finding. These warn, and are errors at a checkpoint.
 - A capability claim on a file that makes no raw call for it. This is a warning naming the claim to remove from the
   project file.
 

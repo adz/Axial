@@ -6,13 +6,12 @@ description: Define a service that owns a raw API, so calls outside its implemen
 
 # Capabilities
 
-Your app talks to Stripe. You wrapped it in an `IPayments` service so tests can use a fake. Then someone calls
-`Stripe.ChargeService` directly from a handler, and the tests charge a real card. Guardrails does not know about
-Stripe, so nothing stops it.
+A capability teaches Guardrails about a raw API a service owns: what callers use instead, and which files may
+call the raw API because they implement or test the service. Axial's own `clock`, `filesystem`, `process`, `http`
+and the rest are capabilities; `dotnet axial capabilities` lists them.
 
-A capability teaches it. It says which raw API a service owns, what callers use instead, and which files may call the
-raw API because they implement or test the service. Axial's own `clock`, `filesystem`, `process`, `http` and the
-rest are capabilities; `axial capabilities` lists them.
+For example, if a handler calls `Stripe.ChargeService` directly instead of the `IPayments` service, Guardrails
+reports the call once a capability names `Stripe.ChargeService` as replaced.
 
 ## Define a capability
 
@@ -54,7 +53,7 @@ IPayments: add a `Payments: IPayments` field to the environment record, implemen
 | `env` | The environment interface. Default: `IHas` plus the service name without its `I`. |
 | `field` | The environment record field. Default: `Payments: IPayments` for `IPayments`. |
 | `example` | One call through the service, shown in the finding. |
-| `live` | The production implementation, shown by `axial capabilities`. |
+| `live` | The production implementation, shown by `dotnet axial capabilities`. |
 | `fake` | The test implementation, shown in the finding. |
 | `level` | `enforce` (default), or `guide` to report uses as Info while callers migrate. |
 | `guardrail` | The guardrail its rules belong to. Default: the capability's name. |
@@ -104,5 +103,5 @@ need a person:
 
 Claims are counted per project, so moving a claim to another file in the same project passes.
 
-`axial capabilities` lists every capability and the files that claim it (`--json` for tools). A capability that
+`dotnet axial capabilities` lists every capability and the files that claim it (`--json` for tools). A capability that
 several projects use is a candidate for its own package.

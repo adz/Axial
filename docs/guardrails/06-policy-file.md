@@ -6,9 +6,8 @@ description: Roles, rule levels and capability claims in Axial.Guardrails.toml d
 
 # The policy file
 
-Some code has to make the raw call. The live clock reads `DateTimeOffset.UtcNow`; the program's entry point reads
-its arguments and starts the host. Domain code should not: it should ask for the clock, so a test can replace it.
-`Axial.Guardrails.toml` says which code is which.
+`Axial.Guardrails.toml` says which code is which: the role of each project and file, and how strict each rule is.
+The live clock reads `DateTimeOffset.UtcNow`; domain code asks for the clock instead, so a test can replace it.
 
 ## Roles
 
@@ -71,7 +70,7 @@ Set how strict the raw-effect rule is per role:
 | --- | --- |
 | `allow` | Not reported. |
 | `warn` | A warning. |
-| `deny` | An error. A [one-call allowance](allowances-and-notes.html) can permit it. |
+| `deny` | An error. A [one-call allowance](fix-or-allow.html) can permit it. |
 | `forbid` | An error that nothing can permit, not even a claim or an allowance. |
 
 In the `test` role raw effects are warnings by default, because tests use real effects for setup and checks. Set
@@ -89,7 +88,7 @@ Each raw call gets one verdict, checked in this order:
 4. An allowance comment covers the line: allowed.
 5. Otherwise: reported at the role's level.
 
-Fast and Full give the same verdict. `axial check` counts the allowed calls per project, so how much is allowed is a
+Fast and Full give the same verdict. `dotnet axial check` counts the allowed calls per project, so how much is allowed is a
 number you can watch.
 
 ## Rules in test projects

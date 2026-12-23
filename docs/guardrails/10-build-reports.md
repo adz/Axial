@@ -20,7 +20,7 @@ for each rule and file, what happened:
 | `deferred to full` | A Fast build left this rule to Full. |
 | `excluded (generated)` | A file under `obj`, such as `AssemblyInfo.fs`. No rule checks it, because you cannot edit it. Keep your own sources outside `obj`. |
 
-`axial check` reads these reports to print each project's raw-Task count and allowed raw calls. A project with no
+`dotnet axial check` reads these reports to print each project's raw-Task count and allowed raw calls. A project with no
 report yet shows as "not built yet".
 
 ## When Guardrails cannot finish
@@ -31,7 +31,7 @@ A clean compile does not prove the rules ran. So Guardrails fails closed:
   The error names the cause, how many checks were skipped and up to three examples. There is no opt-out. Findings
   that were produced are still reported.
 - **`AXGINF002`** warns that a source could not be classified because its path is unusable. With an unusable source
-  path no rule checks the file; with an unusable project path the file gets the default role. `axial check --full`
+  path no rule checks the file; with an unusable project path the file gets the default role. `dotnet axial check --full`
   fails on it.
 
 A parse error never counts as complete coverage. An exception in one analyzer leaves the others running.

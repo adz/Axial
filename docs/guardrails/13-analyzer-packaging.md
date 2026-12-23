@@ -49,7 +49,7 @@ file, not with the CLI's `--treat-as-error`, which would also promote acknowledg
 The task sets `DOTNET_ROLL_FORWARD=LatestMajor` for the child process only, not for the whole build: the CLI targets
 .NET 8 but project loading can use MSBuild from a newer SDK. `Major` still chooses .NET 8 when it is installed, which
 cannot load SDK 10's runtime dependencies. Axial applies the child-only setting to both analyzer and policy-tool
-launches, including builds started by `axial policy baseline`. For a standalone DLL invocation, use
+launches, including builds started by `dotnet axial policy baseline`. For a standalone DLL invocation, use
 `dotnet --roll-forward LatestMajor <path-to-FSharp.Analyzers.Cli.dll> ...`.
 
 The task does not trust the CLI's exit code alone. Exit code 0 is success only when coverage is complete. The upstream

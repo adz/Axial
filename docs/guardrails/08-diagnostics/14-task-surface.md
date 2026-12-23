@@ -38,7 +38,7 @@ let fetchTitle (client: HttpClient) (url: string) : Flow<unit, string, string> =
 
 In domain code, prefer a service such as `Axial.HttpClient.IHttp` over a raw client.
 
-This rule is information only. It never fails a build, at any level or checkpoint. `axial check` prints each
+This rule is Info. It never fails a build, at any level or checkpoint. `dotnet axial check` prints each
 project's count, so you can watch it go down.
 
 ## A bridge is one call

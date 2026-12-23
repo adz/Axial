@@ -22,32 +22,42 @@ let guessedWait (assertReady: unit -> unit) = task {
 }
 ```
 
-Wait for the fact instead. The worker completes a signal at the point the test needs; the timeout only decides when
-to give up:
+Wait for the fact instead. The worker completes a `Deferred` at the point the test needs; the timeout only decides
+when to give up:
 
 ```fsharp
 open System
-open System.Threading.Tasks
+open Axial
 
-/// Fixed: waits until the worker says it is ready.
-let waitForReady (ready: TaskCompletionSource<unit>) (assertReady: unit -> unit) = task {
-    let! completed = Task.WhenAny(ready.Task :> Task, Task.Delay(TimeSpan.FromSeconds 30.))
-    if not (obj.ReferenceEquals(completed, ready.Task)) then
-        raise (TimeoutException("Worker did not become ready"))
-    do! ready.Task
-    assertReady ()
+/// Fixed: waits for the worker's signal, and gives up only at the deadline.
+let waitForReady (ready: Deferred<unit, unit>) : Flow<unit, string, unit> =
+    Deferred.await ready
+    |> Flow.timeout (TimeSpan.FromSeconds 30.) "worker never became ready"
+```
+
+For code that waits on a schedule, step the test clock instead of sleeping:
+
+```fsharp
+open System
+open Axial
+
+let stepped : Flow<unit, Never, TimeSpan> = flow {
+    let! child = Flow.sleep (TimeSpan.FromSeconds 5.) |> Flow.fork
+    do! TestClock.awaitSleepers 1
+    do! TestClock.advance (TimeSpan.FromSeconds 5.)
+    do! Fiber.join child
+    return TimeSpan.FromSeconds 5.
 }
 ```
 
-A `Deferred` completed by the worker does the same in a flow. For code that waits on a schedule, step a test clock
-instead of sleeping.
+`Flow.runTest` installs the manual clock that `TestClock.advance` drives.
 
 ## What it reports
 
 Only in `test`-role code:
 
-- `Thread.Sleep`: an error. No note or allowance accepts it, even an infinite one.
-- `Task.Delay` or `Async.Sleep` awaited directly by `do!` or `let!`: a guide warning. A sleep in a polling loop is
+- `Thread.Sleep`: a Block finding. No note or allowance accepts it, even an infinite one.
+- `Task.Delay` or `Async.Sleep` awaited directly by `do!` or `let!`: a Guide finding. A sleep in a polling loop is
   reported too, because counting iterations is still a guessed time.
 
 Allowed:
@@ -63,4 +73,4 @@ The rule checks direct calls, not delays hidden in helper functions.
 
 For an awaited delay that is really needed, such as generating load, add a note on the line or the line before:
 `// axial-note guessed-wait: <reason>`. The finding stays visible as Info. Without a note it is an error at a
-[checkpoint](../allowances-and-notes.html#checkpoints).
+[checkpoint](../fix-or-allow.html#checkpoints).

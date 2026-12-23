@@ -1,21 +1,45 @@
 ---
-title: Allowances and notes
-linkTitle: Allowances and notes
-description: Permit one deliberate raw call with an allowance, or acknowledge a guide finding with a note.
+title: Fix or allow a finding
+linkTitle: Fix or allow a finding
+description: Fix a Guardrails finding, claim the capability in a file that implements the service, or add an allowance or note.
 ---
 
-# Allowances and notes
+# Fix or allow a finding
 
-Sometimes the finding is right and you still need the call. Axial may have no service for it yet, or the code is
-a test of the real thing. Guardrails lets you say so on the line, with a reason a reviewer can read.
+A finding is right most of the time. Fix it first. When the call must stay, choose the smallest permission that
+covers it.
 
-## Allow one call
+## Fix the code
 
-An allowance is a comment on the line, or the line before. It names the rule and ends with either the missing
-feature, `(gap: name)`, or why the call is deliberate, `(why: reason)`:
+Use the replacement the finding names. A raw clock read becomes `Clock.now`:
 
 ```fsharp
-let pipe = new System.IO.Pipes.NamedPipeServerStream("app-control") // axial-allow-raw-effect: Axial.Process has no named pipes yet (gap: process-named-pipes)
+// Reported.
+let now = DateTime.UtcNow
+
+// Fixed.
+let now = flow { let! now = Clock.now; return now }
+```
+
+## Claim a capability
+
+A file that implements the service may call the raw API it owns. Mark the file with the capability on its `Compile`
+item:
+
+```xml
+<Compile Include="Live/LiveClock.fs" AxialCapability="clock" />
+```
+
+`LiveClock.fs` may now read the system clock. It still may not read a file or an environment variable: it owns the
+clock, not every effect. See [Capabilities](capabilities.html).
+
+## Add an allowance
+
+When no service fits and the call must stay, put an allowance comment on the line or the line before. It names the
+rule and ends with the missing feature, `(gap: name)`, or why the call is deliberate, `(why: reason)`:
+
+```fsharp
+let client = new System.Net.Sockets.UdpClient() // axial-allow-raw-effect: Axial.Network does not offer UDP (gap: network-udp)
 ```
 
 ```fsharp
@@ -23,26 +47,13 @@ let pipe = new System.IO.Pipes.NamedPipeServerStream("app-control") // axial-all
 let now = DateTime.UtcNow
 ```
 
-An allowance covers one call. It cannot cover a file, and it cannot override `forbid`.
-
-Use one only when nothing else works. First try the fix the finding names. If the file implements the service,
-[claim the capability](capabilities.html#claim-a-capability) instead. `axial check` counts allowances per gap and
-per why, and policy review lists every new one first, so a gap that keeps coming up is visible.
-
-Which rules take an allowance:
-
-| Rule | Allowance |
-| --- | --- |
-| `raw-effect` | `// axial-allow-raw-effect: <reason> (gap: name)` or `(why: reason)` |
-| `raw-concurrency` | `// axial-allow-raw-concurrency: (why: reason)` or `(gap: name)` |
-| `raise-in-flow`, `shared-fixture`, `dropped-cancel`, `reflection-format`, `fiber-resource`, `escaped-scope` | `// axial-allow-<rule>: <reason>` |
-| `swallowed-exn`, `guessed-wait`, `task-surface` | None; use a note |
-| `cancel-none`, `dropped-work` | None |
+An allowance covers one call. It cannot cover a file, and it cannot override `forbid`. `dotnet axial check` counts
+allowances per gap and per why, and policy review lists every new one first.
 
 ## Acknowledge a guide finding with a note
 
-Three rules are guides rather than blocks. They point at code that is often wrong but sometimes right:
-`swallowed-exn`, an awaited delay under `guessed-wait`, and `task-surface`. For these you leave a note:
+Three rules are guides: `swallowed-exn`, an awaited delay under `guessed-wait`, and `task-surface`. They point at
+code that is often wrong but sometimes right. Leave a note for these:
 
 ```fsharp
 let acknowledged () =
@@ -53,24 +64,26 @@ let acknowledged () =
         ()
 ```
 
-The finding stays in the build output as Info, with your reason. A note never hides a finding.
+The finding stays in the build output as Info, with your reason. A note never hides a finding. Put it on the
+finding's line or the line before. For `swallowed-exn`, that is the first line inside the handler.
 
-A note goes on the finding's line or the line before it. For `swallowed-exn`, that is the first line inside the
-handler, not above `with`.
+Which rules take an allowance or note:
+
+| Rule | Allowance | Note |
+| --- | --- | --- |
+| `raw-effect` | `// axial-allow-raw-effect: <reason> (gap: name)` or `(why: reason)` | No |
+| `raw-concurrency` | `// axial-allow-raw-concurrency: (why: reason)` or `(gap: name)` | No |
+| `raise-in-flow`, `shared-fixture`, `dropped-cancel`, `reflection-format`, `fiber-resource`, `escaped-scope` | `// axial-allow-<rule>: <reason>` | No |
+| `swallowed-exn`, awaited `guessed-wait`, `task-surface` | No | `// axial-note <rule>: <reason>` |
+| `cancel-none`, `dropped-work` | No | No |
 
 ## Checkpoints
 
-A checkpoint build is a stricter build for CI and releases. Set `-p:AxialGuardrailsCheckpoint=true`, or run
-`axial check --full`, which sets it. At a checkpoint:
-
-- A `swallowed-exn` or awaited-delay `guessed-wait` finding without a note is an error.
-- A malformed, misplaced or stale note is an error.
-- `task-surface` stays Info.
-
-An ordinary build, Release included, is not a checkpoint.
+A checkpoint is a stricter build for CI and releases. Set `-p:AxialGuardrailsCheckpoint=true`, or run
+`dotnet axial check --full`, which sets it. At a checkpoint, a guide finding without a note is an error, and a
+malformed or stale note is an error. An ordinary build is not a checkpoint. See [Check in CI](check-in-ci.html).
 
 ## Invalid comments
 
 [`stale-allow`](diagnostics/stale-allow.html) reports an allowance or note that is malformed, names an unknown rule,
-has no reason, or no longer covers a finding. Every allowance and note is recorded in the policy lock, so each new one
-shows up in [policy review](policy-review.html).
+has no reason, or no longer covers a finding. Every allowance and note is recorded in the policy lock.

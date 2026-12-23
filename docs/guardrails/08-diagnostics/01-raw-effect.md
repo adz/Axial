@@ -27,23 +27,30 @@ let loadSettingsFromService (path: string) = FileSystem.readAllText path
 ```
 
 The finding names the service, the environment field to add, the live implementation and the test fake.
-`axial capabilities` lists every service and the APIs it replaces.
+`dotnet axial capabilities` lists every service and the APIs it replaces.
 
 ## What it reports
 
 | Category | Reports | Use instead |
 | --- | --- | --- |
-| `random` | `new System.Random` | `IRandom`, `Random.nextDouble` |
-| `guid` | `Guid.NewGuid()` | `IGuid`, `Guid.newGuid` |
-| `clock` | Date and time properties, `Stopwatch`, `Task.Delay` | `IClock`, `Clock.now`, `Clock.timed`, `Flow.sleep`, `Schedule` |
-| `environment` | Environment variables, machine and process properties, `TimeZoneInfo.Local` | A typed configuration that the host loads once (`Config.load` with `ConfigSource.environment`), passed on as a value; an explicit `TimeZoneInfo`; `Parallelism.ofProcessors` and `Parallelism.count` for `ProcessorCount` |
+| `random` | `new System.Random` | `Axial.IRandom` (`Random.nextDouble`) |
+| `secure-random` | `RandomNumberGenerator` members such as `Create` and `GetBytes` | `System.Security.Cryptography` in a file that claims the `secure-random` capability |
+| `guid` | `Guid.NewGuid()` | `Axial.IGuid` (`Guid.newGuid`) |
+| `clock` | `DateTime` and `DateTimeOffset` date and time properties, `Stopwatch`, `Environment.TickCount`, `Task.Delay` | `Axial.IClock` (`Clock.now`, `Clock.timed`, `Clock.elapsed`), `Flow.sleep`, `Schedule` |
+| `timezone` | `TimeZoneInfo.Local` | `TimeZone.local`, or `TimeZone.toLocal` with an explicit `TimeZone` value |
+| `environment` | Environment variables, `MachineName`, `UserName`, `OSVersion`, `CurrentDirectory` | `ConfigSource.environment` / `Config.required` from `Axial.Configuration`, or an explicit config value passed through `'env` |
+| `processors` | `Environment.ProcessorCount` | `Parallelism.ofProcessors`, and `Parallelism.count` when the code needs the number |
 | `console` | Any `System.Console` member | `Axial.Console.IConsole` |
+| `printf` | `printf`, `printfn`, `eprintf`, `eprintfn` | `Axial.Console` (`Console.writeLine` / `Console.writeErrorLine`) |
+| `console-streams` | `stdin`, `stdout`, `stderr` | `Axial.Console.IConsole` |
 | `filesystem` | Any `System.IO.File` or `System.IO.Directory` member | `Axial.FileSystem.IFileSystem` |
+| `file-watcher` | `new System.IO.FileSystemWatcher` | `Axial.FileSystem.IFileSystem.Watch` |
 | `process` | `Process.Start` | `Axial.Process.IProcess` |
-| `sleep` | `Thread.Sleep` | `Flow.sleep`, `Schedule` |
 | `http` | `new HttpClient` | `Axial.HttpClient.IHttp` with `Http.live` over one shared client |
-| `blocking` | `Async.RunSynchronously`, `Task.Wait()`, `.Result`, `.GetAwaiter().GetResult()`, and blocking waits such as `SemaphoreSlim.Wait` | `let!` inside a flow; await outside one |
-| `scope` | `Cache.make*`, `Hub.make`, `Queue.bounded` returned by a run | Use the service before its scope closes |
+| `websocket` | `new ClientWebSocket` | `Axial.WebSocket.IWebSocket` |
+| `network` | `TcpClient`, `TcpListener`, `Socket`, `NamedPipeClientStream`, `NamedPipeServerStream`, `UdpClient` | `Axial.Network.INetwork`; for UDP, a file that claims the `network` capability |
+| `sleep` | `Thread.Sleep` | `Flow.sleep`, `Schedule` |
+| `blocking` | `Async.RunSynchronously`, `Task.Wait()`, `.Result`, `.GetAwaiter().GetResult()`, and blocking waits such as `Monitor.Wait`, `WaitHandle`, `SemaphoreSlim.Wait`, `Thread.Join`, `CountdownEvent.Wait`, `Barrier.SignalAndWait`, `ManualResetEventSlim.Wait` | `let!`/`do!` inside a flow; `Deferred.await`; `Flow.fork` with `Fiber.join`; `Semaphore.withPermit`; `Flow.forEachPar`, `Flow.traversePar` or `Flow.zipPar` |
 
 It matches resolved `System.*` symbols, not text: your own type named `Random` is not reported.
 
@@ -66,8 +73,8 @@ may then call that capability's API:
 Host files may make any raw call. Elsewhere, when no service fits yet, one call can carry an allowance:
 
 ```fsharp
-let pipe = new System.IO.Pipes.NamedPipeServerStream("app-control") // axial-allow-raw-effect: Axial.Process has no named pipes yet (gap: process-named-pipes)
+let client = new System.Net.Sockets.UdpClient() // axial-allow-raw-effect: Axial.Network does not offer UDP (gap: network-udp)
 ```
 
-See [The policy file](../policy-file.html), [Capabilities](../capabilities.html) and
-[Allowances](../allowances-and-notes.html).
+See [the policy file](../policy-file.html), [Capabilities](../capabilities.html) and
+[Fix or allow a finding](../fix-or-allow.html).
