@@ -78,6 +78,8 @@ module Process =
     /// <returns>A <c>ProcessCommand</c> that describes the command.</returns>
     /// <example>
     /// <code>
+    /// open Axial.Process
+    ///
     /// let status = Process.commandArgs "git" [ "status"; "--short" ]
     /// </code>
     /// </example>
