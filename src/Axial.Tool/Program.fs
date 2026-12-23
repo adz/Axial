@@ -7,7 +7,7 @@ open Axial.Tool.PolicyLock
 
 module Program =
     let private workflow = """Axial policy workflow:
-  1. axial init [--ci github|gitlab|bitbucket|other]
+  1. axial init [--ci github|gitlab|bitbucket|other] [--agents]
   2. axial check [--full [--configuration <name>]]
      Without --full: compares policy with the lock (drift warns, never fails) and prints a per-project raw-Task
      trend read from each project's latest Guardrails build result (AXG014 findings in scope and all raw task
@@ -26,7 +26,12 @@ Capabilities (services that own raw APIs):
   axial capabilities [--json]
      Lists Axial's capabilities and every one a built project defines in a .capability.toml file: the service to
      use, the environment field, the live implementation, the test fake, the files that claim it and the APIs it owns.
-     `axial check` shows how many raw effect calls each project was allowed, and why."""
+     `axial check` shows how many raw effect calls each project was allowed, and why.
+
+API lookup (offline, from restored packages or the NuGet cache):
+  axial api <name> | axial api --find <text> | axial api --project <path> <name> [--json]
+     Prints signatures, docs, examples and package versions from Axial packages. Without a project, uses the newest
+     versions in the NuGet cache and says so."""
     let private policyWarning = "HUMAN DECISION — agents must not run this; ask the user."
     let private jsonString (value: string) = "\"" + JavaScriptEncoder.Default.Encode(value) + "\""
     let private jsonArray values = values |> List.map jsonString |> String.concat "," |> fun content -> "[" + content + "]"
