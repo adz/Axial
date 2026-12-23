@@ -350,9 +350,13 @@ module DotNetApp =
     /// </remarks>
     /// <example>
     /// <code>
-    /// [&lt;EntryPoint&gt;]
+    /// let application : Flow&lt;string array, string, unit&gt; =
+    ///     Flow.envWith Array.isEmpty
+    ///     |&gt; Flow.bind (fun none -&gt; if none then Flow.fail "Give a file name." else Flow.succeed ())
+    ///
+    /// // In a program, mark it with EntryPoint.
     /// let main args =
-    ///     (DotNetApp.run describeError args application).GetAwaiter().GetResult()
+    ///     (DotNetApp.run id args application).GetAwaiter().GetResult()
     /// </code>
     /// </example>
     let run

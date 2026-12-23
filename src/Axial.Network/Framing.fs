@@ -312,7 +312,8 @@ module Framing =
         match framing with
         | Exactly count ->
             if message.Length <> count then
-                Error(FrameError.Bad $"The message is {string message.Length} bytes, but it must be {string count}.")
+                let found, wanted = string message.Length, string count
+                Error(FrameError.Bad("The message is " + found + " bytes, but it must be " + wanted + "."))
             else
                 Ok(Array.copy message)
 
@@ -386,6 +387,7 @@ module Framing =
                         if total > int64 maxBytes then
                             Error(FrameError.TooLong maxBytes)
                         elif total <> int64 message.Length then
-                            Error(FrameError.Bad $"The header says the message is {string total} bytes, but it is {string message.Length}.")
+                            let said, found = string total, string message.Length
+                            Error(FrameError.Bad("The header says the message is " + said + " bytes, but it is " + found + "."))
                         else
                             Ok(Array.copy message)
