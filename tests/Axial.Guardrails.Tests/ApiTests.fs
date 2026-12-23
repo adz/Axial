@@ -40,7 +40,7 @@ module ApiTests =
                 info.WorkingDirectory <- repo
                 info.UseShellExecute <- false
                 info.Environment["DOTNET_ROLL_FORWARD"] <- "Major"
-                for arg in [ "pack"; Path.Combine(repo, project); "-c"; PackageBuild.configuration (); "-o"; feed; "-p:Version=" + version; "--nologo"; "-v:q" ] do
+                for arg in [ "pack"; Path.Combine(repo, project); "-c"; PackageBuild.configuration (); "-o"; feed; "-p:Version=" + version; "--nologo"; "-v:q"; "-nodeReuse:false" ] do
                     info.ArgumentList.Add arg
                 let code, out, err = TestProcess.run 300000 info
                 if code <> 0 then failwithf "pack %s failed:\n%s\n%s" project out err

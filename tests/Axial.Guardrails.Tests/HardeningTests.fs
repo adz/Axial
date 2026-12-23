@@ -278,3 +278,24 @@ module HardeningTests =
         let error = Assert.ThrowsAny<exn>(fun () -> TestProcess.run 30_000 (shell "echo started; sleep 30 &") |> ignore)
         Assert.Contains("output stayed open", error.Message)
         Assert.Contains("started", error.Message)
+        if System.OperatingSystem.IsLinux() then Assert.Contains("(held by: sleep 30 )", error.Message)
+
+[<Xunit.CollectionDefinition("BusyThreadPool", DisableParallelization = true)>]
+type BusyThreadPoolCollection() = class end
+
+[<Xunit.Collection("BusyThreadPool")>]
+module BusyThreadPoolTests =
+    [<Xunit.Fact>]
+    let ``test processes are read while every pool thread is blocked`` () =
+        // Not disposed: the blocked threads leave it after the test has ended.
+        let release = new System.Threading.ManualResetEventSlim(false)
+        for _ in 1 .. 500 do
+            System.Threading.ThreadPool.QueueUserWorkItem(fun _ -> release.Wait()) |> ignore
+        try
+            let info = System.Diagnostics.ProcessStartInfo("/bin/sh")
+            info.ArgumentList.Add "-c"
+            info.ArgumentList.Add "sleep 0.2; echo out"
+            let code, out, _ = TestProcess.run 30_000 info
+            Xunit.Assert.Equal((0, "out\n"), (code, out))
+        finally
+            release.Set()

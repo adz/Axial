@@ -67,15 +67,28 @@ module ReissueTests =
     [<Fact>]
     let ``Reissue timeout closes the current run`` () =
         let mutable stopped = 0
-        let workflow : Flow<unit, string, _> =
+        let platform = TestPlatform.create ()
+        let workflow : Flow<unit, string, int> =
             flow {
                 let! wakes = Queue.unbounded ()
-                let! gate = Deferred.make<unit, string, int, _> ()
-                let work = Deferred.await gate |> Flow.ensuring (Flow.delay (fun () -> stopped <- stopped + 1; Flow.ok ()))
-                return! FlowStream.reissueOnWake (FlowStream.fromDequeue wakes) work
-                        |> Flow.timeout (TimeSpan.FromMilliseconds 20.0) "timed out"
+                let! started = Deferred.make<unit, string, unit, _> ()
+                let work =
+                    flow {
+                        do! Deferred.succeed () started |> Flow.ignore
+                        return! Flow.never
+                    }
+                    |> Flow.ensuring (Flow.delay (fun () -> stopped <- stopped + 1; Flow.ok ()))
+                let! running =
+                    FlowStream.reissueOnWake (FlowStream.fromDequeue wakes) work
+                    |> Flow.timeout (TimeSpan.FromMilliseconds 20.0) "timed out"
+                    |> Flow.fork
+                // Time passes only once the work has begun: work that never began has nothing to close.
+                do! Deferred.await started
+                do! TestClock.awaitSleepers 1
+                do! Flow.sync (fun () -> platform.Clock.AdvanceToNextDeadline() |> ignore)
+                return! Fiber.join running
             }
-        let result = Flow.runSync () workflow
+        let result = Flow.runTestWith platform () workflow
         test <@ stopped = 1 @>
         test <@ result = Exit.Failure(Cause.Fail "timed out") @>
 
