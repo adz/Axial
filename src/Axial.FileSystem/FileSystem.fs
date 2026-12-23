@@ -377,6 +377,13 @@ type IFileSystem =
     /// <summary>Creates a uniquely named zero-byte temporary file and returns its path.</summary>
     abstract GetTempFileName : unit -> string
 
+    /// <summary>Creates a new directory under the temporary path, named after the prefix, and returns its path.</summary>
+    /// <remarks>On Unix with a modern .NET runtime only the current user may open it.</remarks>
+    abstract CreateTemporaryDirectory : prefix: string -> string
+
+    /// <summary>Gives a file the Unix permissions of another file. Does nothing on Windows and on older runtimes.</summary>
+    abstract CopyPermissions : sourcePath: string * destinationPath: string -> unit
+
     /// <summary>Returns a random file or directory name.</summary>
     abstract GetRandomFileName : unit -> string
 
@@ -459,6 +466,7 @@ type TestFileSystem(?initial: seq<string * string>, ?readAllTextAsync: string ->
     let files = System.Collections.Generic.Dictionary<string, byte array>(StringComparer.OrdinalIgnoreCase)
     let directories = System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase)
     let mutable currentDirectory = Path.GetTempPath()
+    let mutable temporaryDirectories = 0
     let watchers = System.Collections.Generic.Dictionary<int, string * bool * (FileSystemChange -> unit) * (exn -> unit)>()
     let mutable nextWatcher = 0
     do
@@ -695,6 +703,12 @@ type TestFileSystem(?initial: seq<string * string>, ?readAllTextAsync: string ->
         member _.GetRelativePath(relativeTo, path) = Path.GetRelativePath(relativeTo, path)
         member _.GetTempPath() = Path.GetTempPath()
         member _.GetTempFileName() = notSupported "GetTempFileName"
+        member this.CreateTemporaryDirectory(prefix) =
+            temporaryDirectories <- temporaryDirectories + 1
+            let path = Path.Combine(Path.GetTempPath(), prefix + string temporaryDirectories)
+            (this :> IFileSystem).CreateDirectory path
+            path
+        member _.CopyPermissions(_, _) = ()
         member _.GetRandomFileName() = notSupported "GetRandomFileName"
         member _.HasExtension(path) = Path.HasExtension path
         member _.EndsInDirectorySeparator(path) =
@@ -1535,6 +1549,21 @@ module FileSystem =
             member _.GetRelativePath(relativeTo, path) = Path.GetRelativePath(relativeTo, path)
             member _.GetTempPath() = Path.GetTempPath()
             member _.GetTempFileName() = Path.GetTempFileName()
+            member _.CreateTemporaryDirectory(prefix) =
+#if NETSTANDARD2_1
+                let path = Path.Combine(Path.GetTempPath(), prefix + Path.GetRandomFileName())
+                Directory.CreateDirectory path |> ignore
+                path
+#else
+                Directory.CreateTempSubdirectory(prefix).FullName
+#endif
+            member _.CopyPermissions(sourcePath, destinationPath) =
+#if NETSTANDARD2_1
+                ()
+#else
+                if not (OperatingSystem.IsWindows()) then
+                    File.SetUnixFileMode(destinationPath, File.GetUnixFileMode sourcePath)
+#endif
             member _.GetRandomFileName() = Path.GetRandomFileName()
             member _.HasExtension(path) = Path.HasExtension(path)
             member _.EndsInDirectorySeparator(path) = endsInDirectorySeparatorRaw path
@@ -1583,8 +1612,33 @@ type private PrefixedStream(prefix: byte array, length: int, rest: Stream) =
 module Files =
     let private sniffLength = 8192
     let private batchSize = 2048
+    // A runtime or file system without symbolic links has none to follow.
+    let private linkTarget (fs: IFileSystem) path =
+        if not (fs.FileExists path) then path
+        else
+            try fs.ResolveSymbolicLinkTarget(path, true) |> Option.defaultValue path
+            with :? NotSupportedException -> path
+
+    /// <summary>Creates a directory of its own under the temporary path, and deletes it with everything in it when the current scope closes.</summary>
+    /// <remarks>The scope closes after success, failure and interruption alike. Wrap the work in <c>Flow.scoped</c> to
+    /// delete the directory as soon as the work is done. A directory that is already gone is fine; one that cannot be
+    /// deleted is a defect of the scope. A killed process leaves it behind.</remarks>
+    let temporaryDirectory (prefix: string) : Flow<'env, FileSystemError, string> when 'env :> IHasFileSystem =
+        let blocking path work = Flow.attemptBlocking (fun _ -> work ()) |> Flow.mapError (FileSystemError.fromException path)
+        Flow.scopeAcquireRelease
+            (flow {
+                let! fs = FileSystem.service
+                return! blocking None (fun () -> fs.CreateTemporaryDirectory prefix)
+            })
+            (fun path ->
+                flow {
+                    let! fs = FileSystem.service
+                    do! blocking (Some path) (fun () -> if fs.DirectoryExists path then fs.DeleteDirectory(path, true))
+                }
+                |> Flow.orDie)
+
     /// <summary>Writes bytes to a sibling temporary file, flushes them to disk, then replaces the destination by rename.</summary>
-    /// <remarks>A process crash cannot leave a partial destination file. Surviving power loss on some file systems
+    /// <remarks>A symbolic link stays a link: the file it names is replaced. On Unix the new file has the permissions of the old one. A process crash cannot leave a partial destination file. Surviving power loss on some file systems
     /// also requires fsync of the parent directory after rename; this function does not perform directory fsync.
     /// A killed process may leave a .&lt;name&gt;.*.tmp sibling, safe to remove with cleanupStaleTemps.</remarks>
     let writeAtomic (path: string) (contents: byte array) : Flow<'env, FileSystemError, unit> when 'env :> IHasFileSystem =
@@ -1593,8 +1647,9 @@ module Files =
             let! guid = Guid.service
             return!
                 Flow.attemptBlocking (fun token ->
-                    let directory = Path.GetDirectoryName(Path.GetFullPath path)
-                    let name = Path.GetFileName path
+                    let destination = linkTarget fs path
+                    let directory = Path.GetDirectoryName(Path.GetFullPath destination)
+                    let name = Path.GetFileName destination
                     let mutable temporary = ""
                     let mutable owned = false
                     try
@@ -1614,8 +1669,9 @@ module Files =
                             use output = stream
                             output.Write(contents, 0, contents.Length)
                             output.Flush(true)
+                        if fs.FileExists destination then fs.CopyPermissions(destination, temporary)
                         token.ThrowIfCancellationRequested()
-                        fs.MoveFile(temporary, path, true)
+                        fs.MoveFile(temporary, destination, true)
                         owned <- false
                     with error ->
                         if owned then

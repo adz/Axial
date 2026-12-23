@@ -12,9 +12,9 @@ its guardrail on.
 
 | Guardrail | Reports |
 | --- | --- |
-| `Axial` | Clock reads, `Stopwatch`, `Task.Delay`, `Thread.Sleep`, `Environment.ProcessorCount`, randomness, GUIDs, `TimeZoneInfo.Local`, blocking waits, and the rules from `stale-allow` to `task-surface` |
+| `Axial` | Clock reads, `Stopwatch`, `Task.Delay`, `Thread.Sleep`, `Environment.ProcessorCount`, `Environment.TickCount`, randomness, GUIDs, `TimeZoneInfo.Local`, blocking waits, and the rules from `stale-allow` to `task-surface` |
 | `Axial.Configuration` | Environment variables and other ambient environment state |
-| `Axial.Console` | `System.Console` |
+| `Axial.Console` | `System.Console`, `printf`, `printfn`, `eprintf`, `eprintfn`, and `stdin`, `stdout`, `stderr` |
 | `Axial.FileSystem` | `System.IO.File` and `System.IO.Directory` |
 | `Axial.Process` | `Process.Start` |
 | `Axial.HttpClient` | `new HttpClient` |

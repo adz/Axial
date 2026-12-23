@@ -152,6 +152,11 @@ let private builtInRuleTable: EffectRule list =
           "measures time with System.Diagnostics.Stopwatch directly, which makes durations untestable"
           "Axial.IClock (Clock.timed / Clock.elapsed)"
 
+      rule "clock.tick-count" CoreGuardrail "clock"
+          (MembersOf("System.Environment", [ "get_TickCount"; "TickCount"; "get_TickCount64"; "TickCount64" ]))
+          "reads the time since the machine started through Environment.TickCount, which makes durations untestable"
+          "Axial.IClock (Clock.elapsed / Clock.timed)"
+
       rule "environment.state" "Axial.Configuration" "environment"
           (MembersOf(
               "System.Environment",
@@ -281,6 +286,17 @@ let private builtInRuleTable: EffectRule list =
 
       rule "console.any" "Axial.Console" "console" (AnyMemberOf "System.Console")
           "touches System.Console directly, which makes output/input an untestable ambient effect"
+          "Axial.Console's IConsole service"
+
+      // F# opens these for every file, so they are console output without the word Console.
+      rule "console.printf" "Axial.Console" "console"
+          (MembersOf("Microsoft.FSharp.Core.ExtraTopLevelOperators", [ "PrintFormat"; "PrintFormatLine"; "PrintFormatToError"; "PrintFormatLineToError" ]))
+          "prints to the console with printf, printfn, eprintf or eprintfn, an untestable ambient effect"
+          "Axial.Console (Console.writeLine / Console.writeErrorLine), with sprintf or $\"...\" for the text"
+
+      rule "console.streams" "Axial.Console" "console"
+          (MembersOf("Microsoft.FSharp.Core.Operators", [ "ConsoleIn"; "ConsoleOut"; "ConsoleError" ]))
+          "uses the console through stdin, stdout or stderr, an untestable ambient effect"
           "Axial.Console's IConsole service"
 
       rule "filesystem.file" "Axial.FileSystem" "filesystem" (AnyMemberOf "System.IO.File")

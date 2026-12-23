@@ -38,6 +38,11 @@ let private typeName = function
 let private implicitlyOpened = set [ "Microsoft.FSharp.Core"; "Microsoft.FSharp.Control"; "Microsoft.FSharp.Collections" ]
 let private sourceNames = Map [ "Microsoft.FSharp.Control.FSharpAsync", "Microsoft.FSharp.Control.Async" ]
 
+/// F# functions that are written without their module, by compiled name.
+let private bareNames =
+    Map [ "PrintFormat", "printf"; "PrintFormatLine", "printfn"; "PrintFormatToError", "eprintf"; "PrintFormatLineToError", "eprintfn"
+          "ConsoleIn", "stdin"; "ConsoleOut", "stdout"; "ConsoleError", "stderr" ]
+
 /// Spellings of a CLR type name that can resolve to it: fully or global-qualified, or a suffix whose namespace
 /// prefix the file opens (`open System` permits `IO.File`). Unopened short names are never claimed.
 let private spellingsIn (opened: Set<string>) (full: string) =
@@ -192,6 +197,13 @@ let analyzeRuleWith (judged: range -> EffectRule -> EffectUse.Verdict -> unit) r
             | ConstructorOf full -> for spelling in spellings full do add exactEffects spelling rule
             | MembersOf(full, members) when (full.Split('`')[0]).EndsWith("Awaiter", System.StringComparison.Ordinal) ->
                 for memberName in members do add awaiterEffects memberName rule
+            | MembersOf(full, members) when full.StartsWith("Microsoft.FSharp.Core.", System.StringComparison.Ordinal) ->
+                for memberName in members do
+                    match bareNames.TryFind memberName with
+                    | Some bare ->
+                        add exactEffects bare rule
+                        wildEffects.Add(bare + ".", rule)
+                    | None -> ()
             | MembersOf(full, members) ->
                 for spelling in spellings full do
                     for memberName in members do add exactEffects (spelling + "." + memberName.Replace("get_", "")) rule

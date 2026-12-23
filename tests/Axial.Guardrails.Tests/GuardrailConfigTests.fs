@@ -224,6 +224,20 @@ module GuardrailConfigTests =
         }
 
     [<Fact>]
+    let ``printing and the machine's tick count are flagged, making text is not`` () =
+        task {
+            let! found =
+                findings (
+                    "let say name = printfn \"hello %s\" name\n"
+                    + "let warn () = eprintf \"careful\"\n"
+                    + "let flush () = stdout.Flush()\n"
+                    + "let since () = System.Environment.TickCount64\n"
+                    + "let text name = sprintf \"hello %s\" name\n"
+                    + "let own (writer: System.IO.TextWriter) = fprintfn writer \"hello\"\n")
+            test <@ found = [ 1; 2; 3; 4 ] @>
+        }
+
+    [<Fact>]
     let ``environment state points at the configuration capability`` () =
         let rule = builtInRules |> List.find (fun rule -> rule.Id = "environment.state")
         test <@ rule.Guardrail = "Axial.Configuration" @>

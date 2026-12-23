@@ -25,6 +25,26 @@ partially written destination. A crash before the rename leaves the destination 
 attempt to remove the temporary file. Power-loss durability on some filesystems also requires fsync of the parent
 directory after rename, which this API does not perform.
 
+A symbolic link stays a link: the file it names is replaced. On Unix the new file has the permissions of the old one.
+
+## Temporary directories
+
+`Files.temporaryDirectory prefix` creates a directory of its own and deletes it, with everything in it, when the scope
+closes: after success, failure and interruption alike. Without `Flow.scoped` that is the end of the program.
+
+```fsharp
+let sizeOfReport : Flow<IHasFileSystem, FileSystemError, int64> =
+    flow {
+        let! folder = Files.temporaryDirectory "report-"
+        let path = System.IO.Path.Combine(folder, "report.txt")
+        do! FileSystem.writeAllText path "ready"
+        return! FileSystem.getFileLength path
+    }
+    |> Flow.scoped
+```
+
+On Unix only the current user may open it. `FileSystem.test ()` keeps it in memory. A killed process leaves it behind.
+
 ## AppendLog
 
 `AppendLog.openLog path maxBytes` opens a scoped, single-writer log. `AppendLog.append record log` writes an 8-byte length/CRC32 header followed by the payload and flushes before acknowledging the append. On open, recovery scans frames and truncates the current file at the first incomplete or corrupt frame. `AppendLog.readAll log` replays valid records from `<path>.1` followed by `<path>` in order. When the next frame would exceed `maxBytes`, append rotates the current file to `<path>.1`, replacing the previous rotated file; each file stays within the cap. This is a bounded two-file log, not unlimited history.

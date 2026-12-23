@@ -28,6 +28,9 @@ module FastSyntaxTests =
 
     [<Theory>]
     [<InlineData("AXG001", "let value () = System.DateTime.UtcNow")>]
+    [<InlineData("AXG001", "let value () = printfn \"ready\"")>]
+    [<InlineData("AXG001", "let value () = stdout.Flush()")>]
+    [<InlineData("AXG001", "let value () = System.Environment.TickCount64")>]
     [<InlineData("AXG003", "let value = flow { return raise (System.Exception()) }")>]
     [<InlineData("AXG006", "let value x = sprintf \"%+A\" x")>]
     [<InlineData("AXG009", "let value () = System.Threading.Tasks.Task.Run(fun () -> ())")>]
@@ -42,6 +45,8 @@ module FastSyntaxTests =
 
     [<Theory>]
     [<InlineData("let System = obj()\nlet x = System.DateTime.UtcNow", "AXG001")>]
+    [<InlineData("let printfn text = ()\nlet x = printfn 1", "AXG001")>]
+    [<InlineData("let x = sprintf \"%d\" 1", "AXG001")>]
     [<InlineData("let flow = obj()\nlet x = flow { return raise (System.Exception()) }", "AXG003")>]
     [<InlineData("let raise x = x\nlet x = flow { return raise 1 }", "AXG003")>]
     [<InlineData("let x = flow { let! v = Flow.fromTask (fun _ -> task { return raise (System.Exception()) }) in return v }", "AXG003")>]

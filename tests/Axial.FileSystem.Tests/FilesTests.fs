@@ -325,3 +325,59 @@ type FilesTests() =
         match result with
         | Exit.Failure(Cause.Fail(FileSystemError.FileNotFound missing)) -> Assert.Equal(path, missing)
         | other -> failwithf "Expected FileNotFound, got %A" other
+
+    [<Fact>]
+    member _.``a temporary directory is gone after success, failure and interruption``() =
+        let env = { new IHasFileSystem with member _.FileSystem = FileSystem.live }
+        let mutable seen = []
+        let work after =
+            flow {
+                let! path = Files.temporaryDirectory "axial-test-"
+                do! FileSystem.writeAllText (Path.Combine(path, "inside")) "text"
+                Assert.StartsWith("axial-test-", Path.GetFileName path)
+                Assert.True(File.Exists(Path.Combine(path, "inside")))
+                seen <- path :: seen
+                return! after
+            }
+            |> Flow.scoped
+        Assert.Equal(Exit.Success 1, work (Flow.succeed 1) |> Flow.run env)
+        Assert.Equal(Exit.Failure(Cause.Fail(FileSystemError.FileNotFound "x")), work (Flow.fail (FileSystemError.FileNotFound "x")) |> Flow.run env)
+        let stopped = work Flow.never |> Flow.timeoutOption (TimeSpan.FromMilliseconds 200.) |> Flow.run env
+        Assert.Equal(Exit.Success None, stopped)
+        Assert.Equal(3, seen.Length)
+        for path in seen do Assert.False(Directory.Exists path, path)
+
+    [<Fact>]
+    member _.``a temporary directory works without a disk``() =
+        let disk = TestFileSystem()
+        let env = { new IHasFileSystem with member _.FileSystem = disk }
+        let result =
+            flow {
+                let! first = Files.temporaryDirectory "work-"
+                let! second = Files.temporaryDirectory "work-"
+                do! FileSystem.writeAllText (Path.Combine(first, "a")) "text"
+                let! there = FileSystem.directoryExists first
+                return first, first <> second, there
+            }
+            |> Flow.scoped
+            |> Flow.run env
+        match result with
+        | Exit.Success(path, true, true) -> Assert.False((disk :> IFileSystem).DirectoryExists path)
+        | other -> failwithf "%A" other
+
+    [<Fact>]
+    member _.``atomic replacement keeps a link and the permissions of the file``() =
+        if not (OperatingSystem.IsWindows()) then
+            let root = Directory.CreateTempSubdirectory("axial-link-").FullName
+            try
+                let real, link = Path.Combine(root, "real"), Path.Combine(root, "link")
+                File.WriteAllText(real, "old")
+                let mode = UnixFileMode.UserRead ||| UnixFileMode.UserWrite ||| UnixFileMode.UserExecute
+                File.SetUnixFileMode(real, mode)
+                File.CreateSymbolicLink(link, "real") |> ignore
+                let env = { new IHasFileSystem with member _.FileSystem = FileSystem.live }
+                Assert.Equal(Exit.Success (), Files.writeAllTextAtomic link "new" |> Flow.run env)
+                Assert.Equal("real", FileInfo(link).LinkTarget)
+                Assert.Equal("new", File.ReadAllText real)
+                Assert.Equal(mode, File.GetUnixFileMode real)
+            finally Directory.Delete(root, true)
