@@ -1623,6 +1623,17 @@ module Files =
     /// <remarks>The scope closes after success, failure and interruption alike. Wrap the work in <c>Flow.scoped</c> to
     /// delete the directory as soon as the work is done. A directory that is already gone is fine; one that cannot be
     /// deleted is a defect of the scope. A killed process leaves it behind.</remarks>
+    /// <example>
+    /// <code>
+    /// let sizeOfReport = flow {
+    ///     let! folder = Files.temporaryDirectory "report-"
+    ///     let path = System.IO.Path.Combine(folder, "report.txt")
+    ///     do! FileSystem.writeAllText path "ready"
+    ///     return! FileSystem.getFileLength path
+    /// }
+    /// sizeOfReport |> Flow.scoped
+    /// </code>
+    /// </example>
     let temporaryDirectory (prefix: string) : Flow<'env, FileSystemError, string> when 'env :> IHasFileSystem =
         let blocking path work = Flow.attemptBlocking (fun _ -> work ()) |> Flow.mapError (FileSystemError.fromException path)
         Flow.scopeAcquireRelease
@@ -1641,6 +1652,11 @@ module Files =
     /// <remarks>A symbolic link stays a link: the file it names is replaced. On Unix the new file has the permissions of the old one. A process crash cannot leave a partial destination file. Surviving power loss on some file systems
     /// also requires fsync of the parent directory after rename; this function does not perform directory fsync.
     /// A killed process may leave a .&lt;name&gt;.*.tmp sibling, safe to remove with cleanupStaleTemps.</remarks>
+    /// <example>
+    /// <code>
+    /// do! Files.writeAtomic "config.json" (System.Text.Encoding.UTF8.GetBytes "{}")
+    /// </code>
+    /// </example>
     let writeAtomic (path: string) (contents: byte array) : Flow<'env, FileSystemError, unit> when 'env :> IHasFileSystem =
         flow {
             let! fs = FileSystem.service

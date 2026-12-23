@@ -2324,8 +2324,8 @@ module Flow =
     /// <returns>A flow that returns a tuple of both successful values.</returns>
     /// <example>
     /// <code>
-    /// let combined = Flow.zipParFirst (Flow.succeed 1) (Flow.succeed 2)
-    /// combined |> Flow.run ()
+    /// let first = Flow.zipParFirst (Flow.fail "first") (Flow.fail "second")
+    /// first |> Flow.run ()   // Exit.Failure (Fail "first"); zipPar would report Cause.Both
     /// </code>
     /// </example>
     let zipParFirst

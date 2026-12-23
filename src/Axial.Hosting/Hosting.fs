@@ -348,6 +348,13 @@ module DotNetApp =
     /// SIGTERM is what systemd, containers and <c>kill</c> send. A program stopped by it returns 143, one stopped by
     /// Ctrl+C returns 130. SIGTERM is handled on .NET 8 and later.
     /// </remarks>
+    /// <example>
+    /// <code>
+    /// [&lt;EntryPoint&gt;]
+    /// let main args =
+    ///     (DotNetApp.run describeError args application).GetAwaiter().GetResult()
+    /// </code>
+    /// </example>
     let run
         (describeError: 'error -> string)
         (environment: 'env)
