@@ -20,8 +20,8 @@ dotnet axial api Flow.timeout
 
 The result includes the F# signature with argument names and constraints, the package and version, the example before
 the remarks, and similar names sharing the member's stem. The output stops at 25 lines and keeps three sentences of
-remarks; pass `--full` for all remarks. When compiled metadata cannot tell a parameterless value from a unit-taking
-function, or cannot show F# equality/comparison constraints, the output says so instead of guessing.
+remarks; pass `--full` for all remarks, and for a note on constraints that a compiled package does not show. For a package
+built by an older F# compiler it can say that a value and a function that takes unit look the same, instead of guessing.
 
 ## List a module or package
 
