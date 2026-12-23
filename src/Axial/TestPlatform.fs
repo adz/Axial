@@ -43,7 +43,20 @@ type private TracedClock(clock: ManualClock, record: string -> unit) =
 [<AutoOpen>]
 module TestPlatformExtensions =
     module Flow =
-        /// Runs with explicitly controlled platform values; it never advances time automatically.
+        /// <summary>Runs a flow to its <c>Exit</c> with a supplied test platform, never advancing time automatically.</summary>
+        /// <remarks>It installs the platform's clock, random, GUID, log sink, culture, and time zone. Time moves only when
+        /// the test moves it with <c>TestClock.advance</c> or <c>TestClock.advanceAll</c>. The result is an <c>Exit</c>,
+        /// so typed failures, defects, and interruption are values, not exceptions.</remarks>
+        /// <param name="platform">The test platform that supplies the clock, log, random, and GUID.</param>
+        /// <param name="environment">The application environment record.</param>
+        /// <param name="source">The flow to run.</param>
+        /// <returns>The flow's outcome as an <c>Exit</c>.</returns>
+        /// <example>
+        /// <code>
+        /// let platform = TestPlatform.create ()
+        /// let exit = Flow.runTestWith platform environment scenario
+        /// </code>
+        /// </example>
         let runTestWith (platform: TestPlatform) (environment: 'env) (source: Flow<'env, 'error, 'value>) : Exit<'value, 'error> =
             let record name =
                 if platform.Trace then
@@ -68,7 +81,18 @@ module TestPlatformExtensions =
                 |> Flow.withMachineDefaults platform.Culture platform.TimeZone
             installed.RunSynchronously environment
 
-        /// A fresh platform for each run: Unix epoch, seeded random, sequential GUIDs, and a recording sink.
+        /// <summary>Runs a flow to its <c>Exit</c> under a fresh test platform.</summary>
+        /// <remarks>Each call creates a new platform: a manual clock at the Unix epoch, a seeded random, sequential
+        /// GUIDs, a recording log sink, invariant culture, and UTC. It is a convenience for <c>runTestWith
+        /// (TestPlatform.create ())</c>; use <c>runTestWith</c> to keep the platform and inspect its log or clock.</remarks>
+        /// <param name="environment">The application environment record.</param>
+        /// <param name="source">The flow to run.</param>
+        /// <returns>The flow's outcome as an <c>Exit</c>.</returns>
+        /// <example>
+        /// <code>
+        /// let exit = Flow.runTest environment scenario
+        /// </code>
+        /// </example>
         let runTest (environment: 'env) (source: Flow<'env, 'error, 'value>) : Exit<'value, 'error> =
             runTestWith (TestPlatform.create ()) environment source
 

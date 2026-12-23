@@ -465,6 +465,15 @@ module Flow =
     /// <param name="acquire">The flow that acquires the value.</param>
     /// <param name="release">The release flow run when the current scope closes.</param>
     /// <returns>A flow that succeeds with the acquired value.</returns>
+    /// <example>
+    /// <code>
+    /// let withLogReader () =
+    ///     Flow.scoped (
+    ///         Flow.scopeAcquireRelease
+    ///             (Flow.succeed (System.IO.File.OpenText "log.txt"))
+    ///             (fun reader -&gt; Flow.delay (fun () -&gt; reader.Dispose(); Flow.succeed ())))
+    /// </code>
+    /// </example>
     let scopeAcquireRelease
         (acquire: Flow<'env, 'error, 'resource>)
         (release: 'resource -> Flow<'env, Never, unit>)
@@ -484,6 +493,16 @@ module Flow =
 
     /// <summary>Runs a flow in a child scope and closes that scope before returning.</summary>
     /// <remarks>Resources and fibers acquired inside the flow are released after success, typed failure, defect, or interruption without waiting for the surrounding application scope to close.</remarks>
+    /// <example>
+    /// <code>
+    /// let childClosed () =
+    ///     flow {
+    ///         let! _ = Flow.fork (Flow.sleep (TimeSpan.FromHours 1.0))
+    ///         return ()
+    ///     }
+    ///     |&gt; Flow.scoped // closing the scope interrupts the fork
+    /// </code>
+    /// </example>
     let scoped (flow: Flow<'env, 'error, 'value>) : Flow<'env, 'error, 'value> =
         Flow(fun environment cancellationToken ->
             let parentRuntime = RuntimeState.current()
@@ -574,6 +593,11 @@ module Flow =
     /// <summary>Creates a flow from a raw async operation.</summary>
     /// <remarks>Thrown exceptions are recorded as defects (<c>Cause.Die</c>). Cancellation is recorded as interruption when the runtime token requested it, and as a defect otherwise. Use <c>attemptAsync</c> when expected exceptions should enter the typed error channel.</remarks>
     /// <platforms>Fable compatible</platforms>
+    /// <example>
+    /// <code>
+    /// let read = Flow.fromAsync (async { return 42 })
+    /// </code>
+    /// </example>
     let fromAsync (operation: Async<'value>) : Flow<'env, 'error, 'value> =
         AsyncInterop.from Exit.Success operation
 
@@ -586,6 +610,11 @@ module Flow =
     /// <summary>Creates a flow from an async operation and treats thrown exceptions as recoverable typed errors.</summary>
     /// <remarks>Successful completion returns <c>Exit.Success</c>. <c>OperationCanceledException</c> returns <c>Cause.Interrupt</c> when the runtime token requested it. Other exceptions, including cancellation the operation raised for its own reasons, return <c>Cause.Fail exn</c>.</remarks>
     /// <platforms>Fable compatible</platforms>
+    /// <example>
+    /// <code>
+    /// let read = Flow.attemptAsync (async { return 42 }) |&gt; Flow.mapError (fun error -&gt; error.Message)
+    /// </code>
+    /// </example>
     let attemptAsync (operation: Async<'value>) : Flow<'env, exn, 'value> =
         Flow(fun _ cancellationToken ->
             Platform.tryExecution
@@ -787,6 +816,12 @@ module Flow =
     /// <remarks>Successful completion returns <c>Exit.Success</c>. <c>OperationCanceledException</c> returns <c>Cause.Interrupt</c> when the runtime token requested it. Other exceptions, including cancellation the operation raised for its own reasons, return <c>Cause.Fail exn</c>.</remarks>
     /// <param name="factory">Starts the operation, observing the supplied cancellation token.</param>
     /// <platforms>.NET only</platforms>
+    /// <example>
+    /// <code>
+    /// let readText (get: CancellationToken -&gt; System.Threading.Tasks.Task&lt;string&gt;) =
+    ///     Flow.attemptTask get |&gt; Flow.mapError (fun error -&gt; error.Message)
+    /// </code>
+    /// </example>
     let attemptTask (factory: CancellationToken -> Task<'value>) : Flow<'env, exn, 'value> =
         Flow(fun _ cancellationToken ->
             ValueTask<Exit<'value, exn>>(
@@ -979,6 +1014,11 @@ module Flow =
     /// This is the public constructor for non-domain defects. Use <c>fail</c> for expected
     /// typed failures and <c>die</c> when the workflow should surface a bug or panic.
     /// </remarks>
+    /// <example>
+    /// <code>
+    /// let bug = Flow.die (InvalidOperationException "should not happen")
+    /// </code>
+    /// </example>
     let die (exn: exn) : Flow<'env, 'error, 'value> =
         Flow(fun _ _ -> Execution.ofDie exn)
 
@@ -1016,7 +1056,18 @@ module Flow =
 
             RuntimeState.withRuntime runtime (fun () -> invoke flow environment cancellationToken))
 
-    /// Overrides the clock within this flow and its descendants.
+    /// <summary>Runs a flow with a replacement clock service.</summary>
+    /// <remarks>The override applies to the flow and its descendants only; it does not leak out of the flow. Use it to
+    /// freeze a test's clock with <c>Clock.fromValue</c>, or install a fake clock in a test. For the full test
+    /// runtime that also replaces random, GUID, and log, use <c>Flow.runTest</c>.</remarks>
+    /// <param name="clock">The clock to install.</param>
+    /// <param name="source">The flow to run with the replacement clock.</param>
+    /// <example>
+    /// <code>
+    /// let frozen (source: Flow&lt;'env, 'error, 'value&gt;) =
+    ///     source |&gt; Flow.withClock (Clock.fromValue System.DateTimeOffset.UnixEpoch)
+    /// </code>
+    /// </example>
     let withClock (clock: IClock) (source: Flow<'env, 'error, 'value>) : Flow<'env, 'error, 'value> =
         withRuntime (fun runtime ->
             { runtime with
@@ -1229,6 +1280,14 @@ module Flow =
     /// <summary>Suspends the flow for the specified duration, observing cancellation.</summary>
     /// <param name="delay">The duration to sleep.</param>
     /// <returns>A flow that completes after the specified delay, or is interrupted if cancelled first.</returns>
+    /// <example>
+    /// <code>
+    /// let paused = flow {
+    ///     do! Flow.sleep (TimeSpan.FromMilliseconds 100.0)
+    ///     return "done"
+    /// }
+    /// </code>
+    /// </example>
     let sleep<'env, 'error> (delay: TimeSpan) : Flow<'env, 'error, unit> =
         Flow(fun _ cancellationToken -> RuntimePlatform.current().Platform.Time |> fun time -> time.Sleep(delay, cancellationToken))
 
@@ -1320,6 +1379,12 @@ module Flow =
     /// <param name="timeoutError">The typed error returned when the timeout wins.</param>
     /// <param name="flow">The source flow.</param>
     /// <returns>A flow that returns the source outcome or the timeout error.</returns>
+    /// <example>
+    /// <code>
+    /// let bounded (work: Flow&lt;'env, string, string&gt;) =
+    ///     work |&gt; Flow.timeout (TimeSpan.FromSeconds 5.0) "timed out"
+    /// </code>
+    /// </example>
     let timeout<'env, 'error, 'value>
         (after: TimeSpan)
         (timeoutError: 'error)
@@ -1372,6 +1437,12 @@ module Flow =
     /// <param name="after">The timeout duration.</param>
     /// <param name="flow">The source flow.</param>
     /// <returns>A flow that returns the source value as an option, or <c>None</c> on timeout.</returns>
+    /// <example>
+    /// <code>
+    /// let tryWithin (work: Flow&lt;'env, string, string&gt;) =
+    ///     work |&gt; Flow.timeoutOption (TimeSpan.FromSeconds 5.0)
+    /// </code>
+    /// </example>
     let timeoutOption (after: TimeSpan) (flow: Flow<'env, 'error, 'value>) : Flow<'env, 'error, 'value option> =
         let mapped =
             Flow(fun environment cancellationToken ->
@@ -1912,6 +1983,17 @@ module Flow =
     /// </remarks>
     /// <param name="flow">The flow to fork.</param>
     /// <returns>A flow that produces a <see cref="T:Axial.Fiber`2" /> handle.</returns>
+    /// <example>
+    /// <code>
+    /// let computeBoth =
+    ///     flow {
+    ///         let! a = Flow.fork (Flow.sleep (TimeSpan.FromSeconds 1.0) |&gt; Flow.bind (fun () -&gt; Flow.succeed "a"))
+    ///         let! b = Flow.sleep (TimeSpan.FromSeconds 2.0) |&gt; Flow.bind (fun () -&gt; Flow.succeed "b")
+    ///         let! first = Fiber.join a
+    ///         return first, b
+    ///     }
+    /// </code>
+    /// </example>
     let fork (flow: Flow<'env, 'error, 'value>) : Flow<'env, 'none, Fiber<'error, 'value>> =
         forkWith ForkOwner.Caller None None flow
 
@@ -1995,6 +2077,15 @@ module Flow =
     /// </remarks>
     /// <param name="flow">The flow to fork.</param>
     /// <returns>A flow that produces a <see cref="T:Axial.Fiber`2" /> handle that can still be joined or interrupted.</returns>
+    /// <example>
+    /// <code>
+    /// let fireAndForget =
+    ///     flow {
+    ///         let! _ = Flow.forkDetached (Flow.sleep (TimeSpan.FromSeconds 1.0))
+    ///         return ()
+    ///     }
+    /// </code>
+    /// </example>
     let forkDetached (flow: Flow<'env, 'error, 'value>) : Flow<'env, 'none, Fiber<'error, 'value>> =
         Flow(fun environment cancellationToken ->
             invoke (fork flow) environment cancellationToken
@@ -2800,6 +2891,17 @@ module Flow =
     /// <param name="onFailure">A function that returns a new flow from the failure cause.</param>
     /// <param name="flow">The source flow.</param>
     /// <returns>A flow that continues with the outcome of either <paramref name="onSuccess" /> or <paramref name="onFailure" />.</returns>
+    /// <example>
+    /// <code>
+    /// let recoverableOnly (source: Flow&lt;'env, string, int&gt;) : Flow&lt;'env, string, int option&gt; =
+    ///     source
+    ///     |&gt; Flow.foldCauseFlow
+    ///         (fun value -&gt; Flow.succeed (Some value))
+    ///         (fun cause -&gt;
+    ///             if Cause.isInterrupted cause then Flow.ofExit (Exit.Failure cause)
+    ///             else Flow.succeed None)
+    /// </code>
+    /// </example>
     let foldCauseFlow
         (onSuccess: 'value -> Flow<'env, 'nextError, 'next>)
         (onFailure: Cause<'error> -> Flow<'env, 'nextError, 'next>)
@@ -3070,6 +3172,22 @@ module Flow =
                 Execution.ofValue
                 (fun cause -> Execution.ofCause (retypeUnrecovered cause)))
 
+    /// <summary>Recovers a single typed failure with a fallback flow, leaving defects and interruption alone.</summary>
+    /// <remarks>
+    /// The handler runs only for a typed failure (<c>Cause.Fail</c>); a defect (<c>Cause.Die</c>) or an interruption
+    /// (<c>Cause.Interrupt</c>) passes through unchanged, so a handler never swallows a stop or a bug. The handler
+    /// returns a flow and can fail with a new error type. Use <c>foldFlow</c> to also handle the success value, and
+    /// <c>fold</c> when the handlers return plain values.
+    /// </remarks>
+    /// <param name="handler">Maps the typed error to a fallback flow.</param>
+    /// <param name="source">The source flow.</param>
+    /// <returns>A flow that succeeds with the source value or continues with the handler's flow.</returns>
+    /// <example>
+    /// <code>
+    /// let withFallback (load: Flow&lt;'env, string, int&gt;) =
+    ///     load |&gt; Flow.recover (fun error -&gt; Flow.succeed error.Length)
+    /// </code>
+    /// </example>
     let recover
         (handler: 'error -> Flow<'env, 'nextError, 'value>)
         (source: Flow<'env, 'error, 'value>)
@@ -3104,6 +3222,15 @@ module Flow =
     /// <param name="onError">A function that returns a new flow from the typed error.</param>
     /// <param name="source">The source flow.</param>
     /// <returns>A flow that continues with the success or typed-error result.</returns>
+    /// <example>
+    /// <code>
+    /// let describe (source: Flow&lt;'env, string, int&gt;) =
+    ///     source
+    ///     |&gt; Flow.foldFlow
+    ///         (fun value -&gt; Flow.succeed (string value))
+    ///         (fun error -&gt; Flow.succeed ("failed: " + error))
+    /// </code>
+    /// </example>
     let foldFlow
         (onSuccess: 'value -> Flow<'env, 'nextError, 'next>)
         (onError: 'error -> Flow<'env, 'nextError, 'next>)
