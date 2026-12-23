@@ -13,6 +13,7 @@
     <Compile Include="../Shared/HostLogCapture.fs" Link="HostLogCapture.fs" />
     <Compile Include="HostLogTests.fs" />
     <Compile Include="BridgeTests.fs" />
+    <Compile Include="SignalTests.fs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -31,6 +32,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Axial.Hosting\Axial.Hosting.fsproj" />
+    <ProjectReference Include="..\..\examples\Axial.Hosting.DotNet.Example\Axial.Hosting.DotNet.Example.fsproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
 </Project>

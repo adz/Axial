@@ -1,6 +1,7 @@
 namespace Axial.Hosting
 
 open System
+open System.Runtime.InteropServices
 open System.Threading
 open System.Collections.Generic
 open System.Threading.Tasks
@@ -341,8 +342,12 @@ module DotNetApp =
         | Exit.Failure _ -> 1
 
     /// <summary>
-    /// Runs a standalone application, translating Ctrl+C into coordinated stop and returning a process exit code.
+    /// Runs a standalone application, translating Ctrl+C and SIGTERM into coordinated stop and returning a process exit code.
     /// </summary>
+    /// <remarks>
+    /// SIGTERM is what systemd, containers and <c>kill</c> send. A program stopped by it returns 143, one stopped by
+    /// Ctrl+C returns 130. SIGTERM is handled on .NET 8 and later.
+    /// </remarks>
     let run
         (describeError: 'error -> string)
         (environment: 'env)
@@ -351,18 +356,30 @@ module DotNetApp =
         task {
             let running = App.start environment application
 
+            let stoppedCode = ref 130
+
+            let requestStop code =
+                stoppedCode.Value <- code
+                async {
+                    let! _ = running.Stop()
+                    return ()
+                }
+                |> Async.StartImmediate
+
             let handler =
                 ConsoleCancelEventHandler(fun _ event ->
                     event.Cancel <- true
-                    async {
-                        let! _ = running.Stop()
-                        return ()
-                    }
-                    |> Async.StartImmediate)
+                    requestStop 130)
 
             // The console host's Ctrl+C wiring and final-error report are the OS-process entry point
             // boundary itself, not application logic; there is no environment to route them through.
             Console.CancelKeyPress.AddHandler handler
+#if NET8_0_OR_GREATER
+            use _terminate =
+                PosixSignalRegistration.Create(PosixSignal.SIGTERM, fun context ->
+                    context.Cancel <- true
+                    requestStop 143)
+#endif
 
             try
                 let! exit = running.Completion |> Async.StartAsTask
@@ -372,7 +389,10 @@ module DotNetApp =
                 | Exit.Failure cause when Cause.isInterrupted cause -> ()
                 | Exit.Failure cause -> Console.Error.WriteLine(Cause.prettyPrint describeError cause)
 
-                return exitCode exit
+                return
+                    match exitCode exit with
+                    | 130 -> stoppedCode.Value
+                    | code -> code
             finally
                 Console.CancelKeyPress.RemoveHandler handler
         }

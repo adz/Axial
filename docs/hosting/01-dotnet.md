@@ -70,15 +70,15 @@ main [| "orders.csv" |] |> shouldEqual 0
 main [||] |> shouldEqual 1
 ```
 
-`DotNetApp.run` installs a temporary `Console.CancelKeyPress` handler. Ctrl+C requests `App.Stop()`, waits for root
-scope cleanup, removes the handler, and returns:
+`DotNetApp.run` handles Ctrl+C and SIGTERM, which systemd, containers and `kill` send. Either one requests `App.Stop()`,
+waits for root scope cleanup, removes the handlers, and returns:
 
 | Exit | Process code |
 | --- | ---: |
 | Success | `0` |
 | Typed failure only | `1` |
 | Defect | `2` |
-| Interruption | `130` |
+| Interruption | `130`, or `143` after SIGTERM |
 
 A cleanup defect takes precedence when a cause also contains interruption.
 
