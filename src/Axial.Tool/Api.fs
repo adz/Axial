@@ -102,7 +102,7 @@ let private detailLines (entry: Entry) (model: Model) (full: bool) =
     let lines = ResizeArray<string>()
     lines.Add($"{entry.FullName} ({entry.PackageId} {entry.Version})")
     lines.Add(entry.Signature |> Option.defaultValue "Signature not shown: compiled metadata cannot tell whether this parameterless member is a value or takes unit.")
-    if entry.Signature |> Option.exists (fun signature -> signature.Contains "'") then
+    if full && entry.Signature |> Option.exists (fun signature -> signature.Contains "'") then
         lines.Add("Constraints note: F# equality/comparison and static constraints are unknown from compiled metadata.")
     match entry.Doc with
     | Some doc ->

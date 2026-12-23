@@ -158,6 +158,7 @@ module ApiProofTests =
         match symbol with
         | :? FSharpMemberOrFunctionOrValue as m ->
             let full = formatFSharpType m.FullType
+            let full = if m.IsPropertyGetterMethod && full.StartsWith("unit -> ", StringComparison.Ordinal) then full.Substring 8 else full
             let constraints =
                 m.GenericParameters
                 |> Seq.collect (fun g ->
@@ -215,6 +216,14 @@ module ApiProofTests =
             byLine[line] <- symbolUse.Symbol :: existing
         let differences = ResizeArray<string>()
         let checkedNames = Collections.Generic.HashSet<string>()
+        let compareExpected (entry: Axial.Tool.Api.ApiEntryInfo) (expected: string) =
+            if checkedNames.Add (entry.FullName + "|" + defaultArg entry.Signature "") then
+                match entry.Signature with
+                | None -> ()
+                | Some tool ->
+                    let toolNorm, expectedNorm = normalizeSignature tool, normalizeSignature expected
+                    if toolNorm <> expectedNorm then
+                        differences.Add($"{entry.FullName}: tool=`{toolNorm}` compiler=`{expectedNorm}`")
         let compareEntry (entry: Axial.Tool.Api.ApiEntryInfo) (symbol: FSharpSymbol) =
             if checkedNames.Add (entry.FullName + "|" + defaultArg entry.Signature "") then
                 match entry.Signature with
@@ -235,34 +244,36 @@ module ApiProofTests =
                 let shortName = container.FullName.Split('.') |> Array.last
                 match symbols |> List.tryFind (function :? FSharpEntity as e -> e.DisplayName = shortName | _ -> false) with
                 | Some(:? FSharpEntity as entity) ->
-                    let entityMembers =
-                        entity.MembersFunctionsAndValues
-                        |> Seq.filter (fun m -> not m.IsPropertyGetterMethod && not m.IsPropertySetterMethod)
-                        |> Seq.toArray
+                    let allMembers = entity.MembersFunctionsAndValues |> Seq.filter (fun m -> not m.IsPropertySetterMethod) |> Seq.toArray
                     let used = Collections.Generic.HashSet<int>()
                     for entry in container.Members |> List.filter (fun e -> (e.Kind = "MemberMethod" || e.Kind = "MemberProperty") && e.Signature.IsSome) do
-                        let candidates =
-                            entityMembers
-                            |> Array.indexed
-                            |> Array.filter (fun (i, m) -> not (used.Contains i) && (m.DisplayName = entry.DisplayName || m.CompiledName = entry.MemberName))
-                            |> Array.map snd
-                        match entry.Signature with
-                        | None -> ()
-                        | Some tool ->
-                            let toolNorm = normalizeSignature tool
-                            let matching =
-                                candidates
-                                |> Array.tryFind (fun m -> normalizeSignature (expectedFromSymbol (m :> FSharpSymbol)) = toolNorm)
-                            match matching, Array.tryHead candidates with
-                            | Some symbol, _ ->
-                                let idx = entityMembers |> Array.findIndex (fun m -> obj.ReferenceEquals(m, symbol))
-                                used.Add idx |> ignore
-                                compareEntry entry (symbol :> FSharpSymbol)
-                            | None, Some first ->
-                                let idx = entityMembers |> Array.findIndex (fun m -> obj.ReferenceEquals(m, first))
-                                used.Add idx |> ignore
-                                compareEntry entry (first :> FSharpSymbol)
-                            | None, None -> differences.Add($"{entry.FullName}: compiler entity probe did not resolve")
+                        let field =
+                            if entry.Kind = "MemberProperty" then
+                                entity.FSharpFields |> Seq.tryFind (fun f -> f.Name = entry.MemberName || f.Name = entry.DisplayName)
+                            else None
+                        match field with
+                        | Some field -> compareExpected entry (formatFSharpType field.FieldType)
+                        | None ->
+                            let entityMembers = if entry.Kind = "MemberMethod" then allMembers |> Array.filter (fun m -> not m.IsPropertyGetterMethod) else allMembers
+                            let candidates =
+                                entityMembers |> Array.indexed
+                                |> Array.filter (fun (i, m) -> not (used.Contains i) && (m.DisplayName = entry.DisplayName || m.CompiledName = entry.MemberName))
+                                |> Array.map snd
+                            match entry.Signature with
+                            | None -> ()
+                            | Some tool ->
+                                let toolNorm = normalizeSignature tool
+                                let matching = candidates |> Array.tryFind (fun m -> normalizeSignature (expectedFromSymbol (m :> FSharpSymbol)) = toolNorm)
+                                match matching, Array.tryHead candidates with
+                                | Some symbol, _ ->
+                                    let idx = entityMembers |> Array.findIndex (fun m -> obj.ReferenceEquals(m, symbol))
+                                    used.Add idx |> ignore
+                                    compareEntry entry (symbol :> FSharpSymbol)
+                                | None, Some first ->
+                                    let idx = entityMembers |> Array.findIndex (fun m -> obj.ReferenceEquals(m, first))
+                                    used.Add idx |> ignore
+                                    compareEntry entry (first :> FSharpSymbol)
+                                | None, None -> differences.Add($"{entry.FullName}: compiler entity probe did not resolve")
                 | _ -> differences.Add($"{container.FullName}: compiler type probe did not resolve")
         let realDiagnostics =
             results.Diagnostics
@@ -330,11 +341,12 @@ module ApiProofTests =
         withCache (fun cache ->
             let code, out, err = runTool cache [ "api"; "Clock.now" ]
             Assert.True((code = 0), out + err)
+            // The compiler that built the package may not mark values. Then the tool says so, and never guesses.
             Assert.DoesNotContain("unit -> Flow", out)
-            Assert.Contains("cannot tell", out)
+            Assert.True(out.Contains "val now : Flow<" || out.Contains "cannot tell", out)
             let code, out, err = runTool cache [ "api"; "Deferred.make" ]
             Assert.True((code = 0), out + err)
-            Assert.Contains("cannot tell", out)
+            Assert.True(out.Contains "val make : unit -> Flow<" || out.Contains "cannot tell", out)
             let code, out, err = runTool cache [ "api"; "FileSystem.readAllText" ]
             Assert.True((code = 0), out + err)
             Assert.Contains("when 'env :> IHasFileSystem", out)

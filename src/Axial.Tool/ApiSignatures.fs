@@ -205,12 +205,22 @@ let private formatArguments (containerKind: ContainerKind) (parameters: (string 
         | _ -> tupleText parameters + " -> " + ret
 let private formatConstraintSuffix (constraints: string list) =
     if constraints.IsEmpty then "" else " when " + String.concat " and " constraints
+/// Newer F# compilers mark a generic value, such as `Clock.now`, which older ones compile like a function that takes
+/// unit. Where one is marked all are, so a member without the mark is a function.
+let private marksValues =
+    let known = System.Runtime.CompilerServices.ConditionalWeakTable<MetadataReader, obj>()
+    let looksMarked (reader: MetadataReader) =
+        reader.MethodDefinitions |> Seq.exists (fun handle ->
+            let methodDef = reader.GetMethodDefinition handle
+            methodDef.GetGenericParameters().Count > 0
+            && compilationMapping reader (methodDef.GetCustomAttributes()) = Some 9)
+    fun reader -> known.GetValue(reader, fun reader -> box (looksMarked reader)) :?> bool
 let formatSignature (containerKind: ContainerKind) (displayName: string) (methodDef: MethodDefinition)
     (reader: MetadataReader) (signature: MethodSignature<TypeRef>) (parameters: (string * TypeRef) list)
     (_context: GenContext) (constraints: string list) =
     let counts = attrArgCounts reader (methodDef.GetCustomAttributes())
     let mappedValue = (compilationMapping reader (methodDef.GetCustomAttributes())).IsSome
-    if parameters.IsEmpty && not mappedValue then None else
+    if parameters.IsEmpty && not mappedValue && containerKind = Module && not (marksValues reader) then None else
     let args = formatArguments containerKind parameters counts signature.ReturnType mappedValue
     Some((if containerKind = Module then $"val {displayName} : {args}" else $"member {displayName} : {args}") + formatConstraintSuffix constraints)
 let private decodeMethod (reader: MetadataReader) (typeDefHandle: TypeDefinitionHandle) (methodHandle: MethodDefinitionHandle) =
