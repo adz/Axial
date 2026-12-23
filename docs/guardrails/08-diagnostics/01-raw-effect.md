@@ -36,7 +36,7 @@ The finding names the service, the environment field to add, the live implementa
 | `random` | `new System.Random` | `IRandom`, `Random.nextDouble` |
 | `guid` | `Guid.NewGuid()` | `IGuid`, `Guid.newGuid` |
 | `clock` | Date and time properties, `Stopwatch`, `Task.Delay` | `IClock`, `Clock.now`, `Clock.timed`, `Flow.sleep`, `Schedule` |
-| `environment` | Environment variables, machine and process properties, `TimeZoneInfo.Local` | `IEnvironment` or a value in `'env`; an explicit `TimeZoneInfo`; `Parallelism.ofProcessors` and `Parallelism.count` for `ProcessorCount` |
+| `environment` | Environment variables, machine and process properties, `TimeZoneInfo.Local` | A typed configuration that the host loads once (`Config.load` with `ConfigSource.environment`), passed on as a value; an explicit `TimeZoneInfo`; `Parallelism.ofProcessors` and `Parallelism.count` for `ProcessorCount` |
 | `console` | Any `System.Console` member | `Axial.Console.IConsole` |
 | `filesystem` | Any `System.IO.File` or `System.IO.Directory` member | `Axial.FileSystem.IFileSystem` |
 | `process` | `Process.Start` | `Axial.Process.IProcess` |
