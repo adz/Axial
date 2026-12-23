@@ -4,6 +4,7 @@ open System
 open System.IO
 open System.Reflection
 open System.Text
+open System.Text.Json
 open System.Text.RegularExpressions
 open FSharp.Compiler.CodeAnalysis
 open FSharp.Compiler.Symbols
@@ -46,30 +47,46 @@ module ApiProofTests =
             | None -> ()
         cache, List.distinct referenceDirs
 
+    /// The libraries of the packages a built project depends on, from its own dependency list. The output of another
+    /// project must not be used: whether that was built depends on the machine and on the order of the build.
+    let private packageLibraries (dir: string) =
+        let packages =
+            match Environment.GetEnvironmentVariable "NUGET_PACKAGES" with
+            | null | "" -> Path.Combine(Environment.GetFolderPath Environment.SpecialFolder.UserProfile, ".nuget", "packages")
+            | path -> path
+        [ for file in Directory.GetFiles(dir, "*.deps.json") do
+            use list = JsonDocument.Parse(File.ReadAllText file)
+            let libraries = list.RootElement.GetProperty "libraries"
+            for target in list.RootElement.GetProperty("targets").EnumerateObject() do
+                for package in target.Value.EnumerateObject() do
+                    match package.Value.TryGetProperty "runtime", libraries.GetProperty(package.Name).TryGetProperty "path" with
+                    | (true, runtime), (true, folder) ->
+                        for library in runtime.EnumerateObject() do
+                            yield Path.Combine(packages, folder.GetString(), library.Name)
+                    | _ -> () ]
+
     let private references referenceDirs =
         let mutable refs = Map.empty<string, string>
         let add (path: string) =
             let name = Path.GetFileNameWithoutExtension path
             if not (refs.ContainsKey name) then refs <- refs.Add(name, path)
-        let extraDirs =
-            [ for name in [ "Axial.Hosting.Tests"; "Axial.Integration.Tests"; "Axial.Hosting.Http.Tests" ] do
-                for config in [ PackageBuild.configuration (); "release"; "debug" ] do
-                    let dir = Path.Combine(PackageBuild.repoRoot (), "artifacts", "bin", name, config)
-                    if Directory.Exists dir then yield dir ]
-            @ (let shared = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(typeof<obj>.Assembly.Location), "..", ".."))
-               let asp = Path.Combine(shared, "Microsoft.AspNetCore.App")
-               if Directory.Exists asp then
-                   Directory.GetDirectories asp
-                   |> Array.sortByDescending (fun d -> Path.GetFileName d)
-                   |> Array.tryFind (fun d -> File.Exists(Path.Combine(d, "Microsoft.AspNetCore.Http.Abstractions.dll")))
-                   |> Option.toList
-               else [])
-        for dir in referenceDirs @ extraDirs do
+        add (typeof<Microsoft.FSharp.Core.Unit>.Assembly.Location)
+        for dir in referenceDirs do
             for dll in Directory.GetFiles(dir, "*.dll") do add dll
+        let shared = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(typeof<obj>.Assembly.Location), "..", ".."))
+        let asp = Path.Combine(shared, "Microsoft.AspNetCore.App")
+        if Directory.Exists asp then
+            Directory.GetDirectories asp
+            |> Array.sortByDescending Path.GetFileName
+            |> Array.tryFind (fun dir -> File.Exists(Path.Combine(dir, "Microsoft.AspNetCore.Http.Abstractions.dll")))
+            |> Option.iter (fun dir -> for dll in Directory.GetFiles(dir, "*.dll") do add dll)
         let tpa = AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") :?> string
         for dll in tpa.Split(Path.PathSeparator) do
             if dll.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) then add dll
-        add (typeof<Microsoft.FSharp.Core.Unit>.Assembly.Location)
+        referenceDirs
+        |> List.collect packageLibraries
+        |> List.sortByDescending (fun path -> AssemblyName.GetAssemblyName(path).Version)
+        |> List.iter add
         refs |> Map.values |> Seq.map (fun path -> "-r:" + path) |> Seq.toArray
 
     let rec private formatFSharpType (t: FSharpType) =
