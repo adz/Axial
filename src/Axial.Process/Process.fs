@@ -858,7 +858,12 @@ module Process =
     /// </returns>
     /// <example>
     /// <code>
-    /// let reveal = Process.shellOpen "https://example.com"
+    /// type App =
+    ///     { Process: IProcess }
+    ///     interface IHasProcess with
+    ///         member this.Process = this.Process
+    ///
+    /// let reveal : Flow&lt;App, ProcessError, unit&gt; = Process.shellOpen "https://example.com"
     /// </code>
     /// </example>
     let shellOpen<'env when 'env :> IHasProcess> (target: string) : Flow<'env, ProcessError, unit> =

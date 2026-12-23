@@ -600,7 +600,7 @@ module Flow =
     /// <platforms>Fable compatible</platforms>
     /// <example>
     /// <code>
-    /// let read = Flow.fromAsync (async { return 42 })
+    /// let read : Flow&lt;unit, string, int&gt; = Flow.fromAsync (async { return 42 })
     /// </code>
     /// </example>
     let fromAsync (operation: Async<'value>) : Flow<'env, 'error, 'value> =
@@ -1021,7 +1021,7 @@ module Flow =
     /// </remarks>
     /// <example>
     /// <code>
-    /// let bug = Flow.die (InvalidOperationException "should not happen")
+    /// let bug : Flow&lt;unit, string, int&gt; = Flow.die (InvalidOperationException "should not happen")
     /// </code>
     /// </example>
     let die (exn: exn) : Flow<'env, 'error, 'value> =
@@ -1287,7 +1287,7 @@ module Flow =
     /// <returns>A flow that completes after the specified delay, or is interrupted if cancelled first.</returns>
     /// <example>
     /// <code>
-    /// let paused = flow {
+    /// let paused : Flow&lt;unit, Never, string&gt; = flow {
     ///     do! Flow.sleep (TimeSpan.FromMilliseconds 100.0)
     ///     return "done"
     /// }
@@ -2084,7 +2084,7 @@ module Flow =
     /// <returns>A flow that produces a <see cref="T:Axial.Fiber`2" /> handle that can still be joined or interrupted.</returns>
     /// <example>
     /// <code>
-    /// let fireAndForget =
+    /// let fireAndForget : Flow&lt;unit, Never, unit&gt; =
     ///     flow {
     ///         let! _ = Flow.forkDetached (Flow.sleep (TimeSpan.FromSeconds 1.0))
     ///         return ()

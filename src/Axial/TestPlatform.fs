@@ -53,8 +53,15 @@ module TestPlatformExtensions =
         /// <returns>The flow's outcome as an <c>Exit</c>.</returns>
         /// <example>
         /// <code>
+        /// let hour : Flow&lt;unit, string, TimeSpan&gt; = flow {
+        ///     let! before = Clock.now
+        ///     do! TestClock.advance (TimeSpan.FromHours 1.0)
+        ///     let! after = Clock.now
+        ///     return after - before
+        /// }
+        ///
         /// let platform = TestPlatform.create ()
-        /// let exit = Flow.runTestWith platform environment scenario
+        /// let exit = hour |&gt; Flow.runTestWith platform () // Success 01:00:00
         /// </code>
         /// </example>
         let runTestWith (platform: TestPlatform) (environment: 'env) (source: Flow<'env, 'error, 'value>) : Exit<'value, 'error> =
@@ -90,7 +97,7 @@ module TestPlatformExtensions =
         /// <returns>The flow's outcome as an <c>Exit</c>.</returns>
         /// <example>
         /// <code>
-        /// let exit = Flow.runTest environment scenario
+        /// let exit : Exit&lt;int, string&gt; = Flow.succeed 42 |&gt; Flow.runTest ()
         /// </code>
         /// </example>
         let runTest (environment: 'env) (source: Flow<'env, 'error, 'value>) : Exit<'value, 'error> =
