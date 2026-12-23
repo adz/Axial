@@ -33,6 +33,9 @@ A symbolic link stays a link: the file it names is replaced. On Unix the new fil
 closes: after success, failure and interruption alike. Without `Flow.scoped` that is the end of the program.
 
 ```fsharp
+open Axial
+open Axial.FileSystem
+
 let sizeOfReport : Flow<IHasFileSystem, FileSystemError, int64> =
     flow {
         let! folder = Files.temporaryDirectory "report-"
