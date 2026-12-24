@@ -148,6 +148,8 @@ On .NET, a fiber wraps a `Task<Exit<'value, 'error>>`, a `CancellationTokenSourc
 
 Use parallel combinators when they express the whole relationship:
 
+- [`and!`](/the-flow-type/combining-flows.html#independent-steps-with-and): In `flow { }`, runs independent steps
+  concurrently and fails with the first failure.
 - `Flow.zipPar`: Runs two flows concurrently and waits for both.
 - `Flow.race`: Runs two flows concurrently, interrupts and awaits the loser, closes its scope, then returns the winner's result. A loser defect becomes part of the returned cause.
 - `Flow.disconnect`: Makes interruption stop waiting promptly while the interrupted work finishes in a detached owned fiber. Its lifecycle is still observed, and a late defect is reported once as unobserved. Use it only after a bounded structured wait at a forced-close boundary where foreign work may ignore interruption.

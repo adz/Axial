@@ -123,12 +123,16 @@ let loadOrders (user: int) : Flow<unit, DashboardError, Order list> =
     Flow.sleep (TimeSpan.FromMilliseconds 10.0) |> Flow.map (fun () -> [ { Number = 1 } ])
 
 let dashboard (user: int) : Flow<unit, DashboardError, Profile * Order list> =
-    Flow.zipPar (loadProfile user) (loadOrders user)
+    flow {
+        let! profile = loadProfile user
+        and! orders = loadOrders user
+        return profile, orders
+    }
     |> Flow.timeout (TimeSpan.FromSeconds 2.0) DashboardTimedOut
 ```
 
-If `loadOrders` fails, `loadProfile` is interrupted. If the time limit passes, both are interrupted, and whatever they
-acquired has been released before `dashboard` returns `DashboardTimedOut`. The same holds for work started with
+`and!` runs both loads at the same time. If `loadOrders` fails, `loadProfile` is interrupted. If the time limit passes,
+both are interrupted, and whatever they acquired has been released before `dashboard` returns `DashboardTimedOut`. The same holds for work started with
 `Flow.fork`: it runs inside the scope of the flow that started it, and it is interrupted and awaited when that flow
 ends. No work outlives the operation that started it, so a request that is cancelled or times out leaves nothing
 running.
