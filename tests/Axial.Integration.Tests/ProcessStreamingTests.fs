@@ -43,6 +43,24 @@ module ProcessStreamingTests =
             Assert.NotEmpty(error.Command)
         | other -> failwithf "Expected OutputTooLarge, got %A" other
 
+    /// .NET hangs when a pipe is disposed while a first read or write on it begins. A child that exits without reading
+    /// its input makes the run close that pipe at just that moment.
+    [<Fact>]
+    let ``a program that exits without reading its input never leaves the run waiting`` () = task {
+        let input = String('x', 3_000_000)
+        let once = Process.commandArgs "/bin/sh" [ "-c"; "exit 0" ] |> Process.stdinFromText input |> toFlow |> Flow.ignore
+        let lane = List.replicate 150 once |> Flow.sequence |> Flow.ignore
+        let host =
+            { new IHasProcess with
+                member _.Process =
+                    Process.live Axial.FileSystem.FileSystem.live Axial.Console.Console.live
+            }
+        let all = List.replicate 8 lane |> Flow.sequencePar |> Flow.ignore
+        // The deadline is outside the runtime: a run that never ends would keep one inside it waiting too.
+        let! outcome = all.StartAsTask(host, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds 60.0)
+        Assert.Equal(Exit.Success (), outcome)
+    }
+
     /// Waits, through the process service, until the process with this id has exited (gone or a zombie), and fails
     /// after ten seconds. Tests use it to fail a consumer only once a child has really ended.
     let private untilExited (pid: string) =

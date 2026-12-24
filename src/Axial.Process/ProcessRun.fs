@@ -25,8 +25,16 @@ type private StopCause =
     | WorkerFailure
     | ExternalClose
 
+/// The host's ends of a child's pipes. One that the child inherited instead is absent.
+type private StagePipes = {
+    Input: OwnedPipe option
+    Output: OwnedPipe option
+    Error: OwnedPipe option
+}
+
 type private RunStage = {
     Process: Diagnostics.Process
+    Pipes: StagePipes
     Pidfd: int
     Exit: Deferred<Never, int>
     mutable Exited: bool
@@ -147,12 +155,15 @@ module internal ProcessRun =
             return proc.ExitCode
         })
 
-    let private readChunk (stream: Stream) (buffer: byte array) =
-        Flow.fromValueTask (fun token -> stream.ReadAsync(buffer.AsMemory(), token))
+    let private readChunk (pipe: OwnedPipe) (buffer: byte array) =
+        Flow.fromTask (fun token -> pipe.Read(buffer.AsMemory(), token))
 
-    let private closeInput (proc: Diagnostics.Process) =
+    let private closeQuietly (pipe: OwnedPipe option) =
+        pipe |> Option.iter (fun pipe -> bestEffort pipe (fun pipe -> pipe.Close()))
+
+    let private closeInput (pipes: StagePipes) =
         Flow.delay (fun () ->
-            bestEffort proc (fun proc -> proc.StandardInput.Close())
+            closeQuietly pipes.Input
             Flow.succeed ())
 
     let rec private hasTypedFailure cause =
@@ -233,6 +244,7 @@ module internal ProcessRun =
                 let elapsedEnds = Array.create commands.Length None
                 let stdinOwned = Array.create commands.Length false
                 let processes = ResizeArray<Diagnostics.Process>()
+                let pipes = ResizeArray<StagePipes>()
                 let outputGates = Array.init commands.Length (fun _ -> new SemaphoreSlim(1, 1))
                 let errorGates = Array.init commands.Length (fun _ -> new SemaphoreSlim(1, 1))
                 let observerGate = new SemaphoreSlim(1, 1)
@@ -336,6 +348,11 @@ module internal ProcessRun =
                             releaseStage
 
                     processes.Add proc
+                    pipes.Add {
+                        Input = if redirectInput then Some(OwnedPipe proc.StandardInput.BaseStream) else None
+                        Output = if redirectOutput then Some(OwnedPipe proc.StandardOutput.BaseStream) else None
+                        Error = if redirectError then Some(OwnedPipe proc.StandardError.BaseStream) else None
+                    }
                     stdinOwned[stage] <- redirectInput
                     let stageStartedAt = clock.UtcNow()
                     starts.Add stageStartedAt
@@ -370,6 +387,7 @@ module internal ProcessRun =
                     processes
                     |> Seq.mapi (fun stage proc -> {
                         Process = proc
+                        Pipes = pipes[stage]
                         Pidfd = NativeProcess.tryOpenPidfd proc.Id
                         Exit = exits[stage]
                         Exited = false
@@ -389,12 +407,11 @@ module internal ProcessRun =
                 let closePipe (stage: RunStage) =
                     Flow.delay (fun () ->
                         stage.StdinClosed <- true
-                        bestEffort stage (fun stage -> stage.Process.StandardInput.BaseStream.Dispose())
-                        bestEffort stage (fun stage -> stage.Process.StandardInput.Close())
+                        closeQuietly stage.Pipes.Input
                         Flow.succeed ())
 
                 // Stops input to a stage without waiting: the coordinator must stay responsive. The feeder is
-                // asked to stop and its pipe is closed, which also releases a write blocked on a full pipe. Whoever
+                // asked to stop and its pipe is closed, which also ends a write blocked on a full pipe. Whoever
                 // owns the feeder's outcome waits for it: awaitInput while the run is live, the run's scope
                 // finalizer otherwise. Interruption and the pipe-closed errors this causes are not failures (see
                 // inputFeeder); any other failure or defect the feeder settles with is reported.
@@ -431,9 +448,8 @@ module internal ProcessRun =
                                         stage.Process.Kill(entireProcessTree = true)
 #endif
                                     )
-                                    bestEffort stage (fun stage ->
-                                        if stage.Process.StartInfo.RedirectStandardOutput then stage.Process.StandardOutput.BaseStream.Dispose()
-                                        if stage.Process.StartInfo.RedirectStandardError then stage.Process.StandardError.BaseStream.Dispose())
+                                    closeQuietly stage.Pipes.Output
+                                    closeQuietly stage.Pipes.Error
                                 Flow.succeed ())
                         for stage in stages do
                             if stage.Feeder.IsSome && not stage.StdinClosed then do! stopFeeder stage
@@ -644,7 +660,7 @@ module internal ProcessRun =
                             return ()
                         })
 
-                let outputPump stage original observed target (capture: CaptureBuffer) (stream: Stream) =
+                let outputPump stage original observed target (capture: CaptureBuffer) (pipe: OwnedPipe) =
                     // OS I/O bridge: one task owns the pipe read loop; Flow owns cancellation and failure handling.
                     Flow.fromTask (fun token -> task {
                         let buffer = Buffers.ArrayPool<byte>.Shared.Rent 81920
@@ -702,7 +718,7 @@ module internal ProcessRun =
 
                             let mutable reading = true
                             while reading do
-                                let! count = stream.ReadAsync(buffer.AsMemory(0, buffer.Length), token)
+                                let! count = pipe.Read(buffer.AsMemory(), token)
                                 if count = 0 then
                                     reading <- false
                                     if observesOutput || specification.Framing = OutputFraming.Lines then
@@ -730,12 +746,12 @@ module internal ProcessRun =
                         Flow.fromTask (fun token -> task {
                             do! gate.WaitAsync token
                             try
-                                do! processes[target].StandardInput.BaseStream.WriteAsync(bytes, 0, bytes.Length, token)
+                                do! pipes[target].Input.Value.Write(ReadOnlyMemory bytes, token)
                             finally
                                 gate.Release() |> ignore
                         })
 
-                    let copy source channel (stream: Stream) =
+                    let copy source channel (pipe: OwnedPipe) =
                         let buffer = Buffers.ArrayPool<byte>.Shared.Rent 81920
                         let pending = new MemoryStream()
                         let lineMode = connections.Length > 1 && specification.Framing = OutputFraming.Lines
@@ -793,7 +809,7 @@ module internal ProcessRun =
 
                         let rec loop () =
                             flow {
-                                let! count = readChunk stream buffer
+                                let! count = readChunk pipe buffer
                                 if count = 0 then
                                     if lineMode then
                                         lineLength <- lineLength + decoder.GetChars([||], 0, 0, decoded, 0, true)
@@ -818,9 +834,9 @@ module internal ProcessRun =
                         do!
                             connections
                             |> List.collect (fun (source, _, both) ->
-                                [ yield copy source OutputChannel.StdOut processes[source].StandardOutput.BaseStream
+                                [ yield copy source OutputChannel.StdOut pipes[source].Output.Value
                                   if both then
-                                      yield copy source OutputChannel.StdErr processes[source].StandardError.BaseStream ])
+                                      yield copy source OutputChannel.StdErr pipes[source].Error.Value ])
                             |> Flow.sequencePar
                             |> Flow.ignore
                     }
@@ -834,7 +850,7 @@ module internal ProcessRun =
                     |> Flow.ensuring (
                         flow {
                             gate.Dispose()
-                            do! closeInput processes[target]
+                            do! closeInput pipes[target]
                         }
                         |> Flow.mapError Never.absurd
                     )
@@ -848,7 +864,7 @@ module internal ProcessRun =
                 let final = Set.minElement specification.Leaves
 
                 if not (NativeProcess.inherited stdoutTargets[final]) then
-                    reads.Add(outputPump final OutputChannel.StdOut OutputChannel.StdOut stdoutTargets[final] stdout[final] processes[final].StandardOutput.BaseStream)
+                    reads.Add(outputPump final OutputChannel.StdOut OutputChannel.StdOut stdoutTargets[final] stdout[final] pipes[final].Output.Value)
 
                 for stage in 0 .. commands.Length - 1 do
                     if not (specification.Connections |> List.exists (fun (source, _, both) -> source = stage && both)) then
@@ -862,7 +878,7 @@ module internal ProcessRun =
                                     (if merged then OutputChannel.StdOut else OutputChannel.StdErr)
                                     target
                                     (if merged then stdout[stage] else stderr[stage])
-                                    processes[stage].StandardError.BaseStream)
+                                    pipes[stage].Error.Value)
 
                 let childClosedPipe (error: IOException) =
                     match error.InnerException with
@@ -881,7 +897,7 @@ module internal ProcessRun =
 
                 let writeInput stage bytes =
                     Flow.fromTask (fun token -> task {
-                        do! processes[stage].StandardInput.BaseStream.WriteAsync(bytes, 0, bytes.Length, token)
+                        do! pipes[stage].Input.Value.Write(ReadOnlyMemory bytes, token)
                     })
                     |> classifyInputWrite
 
@@ -895,9 +911,15 @@ module internal ProcessRun =
                         | InputSource.File path ->
                             Flow.fromTask (fun token -> task {
                                 let input = fileSystem.OpenFile(path, FileMode.Open, FileAccess.Read, FileShare.Read)
+                                let buffer = Buffers.ArrayPool<byte>.Shared.Rent 81920
                                 try
-                                    do! input.CopyToAsync(processes[stage].StandardInput.BaseStream, 81920, token)
+                                    let mutable reading = true
+                                    while reading do
+                                        let! count = input.ReadAsync(buffer.AsMemory(), token)
+                                        if count = 0 then reading <- false
+                                        else do! pipes[stage].Input.Value.Write(ReadOnlyMemory(buffer, 0, count), token)
                                 finally
+                                    Buffers.ArrayPool<byte>.Shared.Return buffer
                                     input.Dispose()
                             })
                             |> classifyInputWrite
@@ -931,7 +953,7 @@ module internal ProcessRun =
                             // enclosing fiber records its success or failure only after this step completes.
                             stages[stage].FeederClosedPipe <- true
                             stages[stage].StdinClosed <- true
-                            bestEffort processes[stage] (fun proc -> proc.StandardInput.Close())
+                            closeQuietly pipes[stage].Input
                             Flow.succeed ())
                         |> Flow.mapError Never.absurd
                     )
@@ -944,7 +966,7 @@ module internal ProcessRun =
                         | InputSource.Inherit -> ()
                         | InputSource.Empty ->
                             stages[stage].StdinClosed <- true
-                            do! closeInput processes[stage]
+                            do! closeInput pipes[stage]
                         | source ->
                             let! feeder = inputFeeder stage source |> Flow.forkUnownedNamed ("process-stdin-" + string stage)
                             inputFibers.Add(stage, feeder)

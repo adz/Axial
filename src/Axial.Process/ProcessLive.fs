@@ -14,6 +14,54 @@ open Axial.Console
 open Axial.FileSystem
 
 #if !FABLE_COMPILER
+/// The host's end of a pipe to or from a child, which any thread may close at any moment. .NET spins for ever in
+/// SafeSocketHandle.CloseAsIs when a pipe is disposed while a read or write on it begins, so the pipe is disposed only
+/// when none is under way: closing cancels those, and the last of them to end disposes it.
+type internal OwnedPipe(pipe: Stream) =
+    let gate = obj ()
+    let closing = new CancellationTokenSource()
+    let mutable active = 0
+    let mutable closed = false
+
+    /// Runs one read or write. After a close it ends as on a disposed stream.
+    member private _.During(token: CancellationToken, work: CancellationToken -> Task<'value>) : Task<'value> = task {
+        let entered =
+            lock gate (fun () ->
+                if not closed then active <- active + 1
+                not closed)
+        if not entered then raise (ObjectDisposedException(pipe.GetType().Name))
+        try
+            use either = CancellationTokenSource.CreateLinkedTokenSource(token, closing.Token)
+            try
+                return! work either.Token
+            with :? OperationCanceledException when closing.IsCancellationRequested && not token.IsCancellationRequested ->
+                return raise (ObjectDisposedException(pipe.GetType().Name))
+        finally
+            let last =
+                lock gate (fun () ->
+                    active <- active - 1
+                    closed && active = 0)
+            if last then pipe.Dispose()
+    }
+
+    /// The number of bytes read, or 0 at the end.
+    member this.Read(buffer: Memory<byte>, token) =
+        this.During(token, fun token -> pipe.ReadAsync(buffer, token).AsTask())
+
+    member this.Write(bytes: ReadOnlyMemory<byte>, token) =
+        this.During(token, fun token -> task { do! pipe.WriteAsync(bytes, token) })
+
+    /// Returns at once. Closing twice does nothing.
+    member _.Close() =
+        let first, idle =
+            lock gate (fun () ->
+                let first = not closed
+                closed <- true
+                first, active = 0)
+        if first then
+            closing.Cancel()
+            if idle then pipe.Dispose()
+
 module internal NativeProcess =
     [<DllImport("libc", SetLastError = true)>]
     extern int private kill(int pid, int signal)
