@@ -9,18 +9,19 @@
     <PackageId>Axial.Network</PackageId>
     <Authors>Adam Davies</Authors>
     <PackageMaturity>Experimental</PackageMaturity>
-    <Description>Local connections and TCP as an explicit, testable service for Axial workflows.</Description>
+    <Description>Local connections, TCP and serial lines as an explicit, testable service for Axial workflows.</Description>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/adz/Axial</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
-    <PackageTags>fsharp;axial;flow;network;tcp;named-pipes;unix-sockets</PackageTags>
+    <PackageTags>fsharp;axial;flow;network;tcp;serial;named-pipes;unix-sockets</PackageTags>
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <EmbedUntrackedSources>true</EmbedUntrackedSources>
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="System.IO.Ports" Version="8.0.0" />
     <PackageReference Include="Microsoft.SourceLink.GitHub" Version="8.0.0" PrivateAssets="All" />
   </ItemGroup>
 

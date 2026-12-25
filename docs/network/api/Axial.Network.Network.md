@@ -7,7 +7,7 @@ catalog.
 
 ## Connect and listen
 
-`Network.local name` and `Network.tcp host port` build an `Endpoint`. `Network.connect` opens a connection and
+`Network.local name`, `Network.tcp host port` and `Network.serial line` build an `Endpoint`. `Network.connect` opens a connection and
 `Network.listen` starts a listener; both close with the scope that opened them. `Network.live` is the live service
 and `Network.service` reads it from the environment. `TestNetwork` provides the in-memory service for tests.
 

@@ -17,7 +17,7 @@ runtime.
 | `Axial.Console` | Yes | Yes | Yes | Console service; JavaScript behavior is limited to facilities supplied by the host console. |
 | `Axial.FileSystem` | Yes | API only | API only | The live filesystem implementation is .NET-only. Supply a JavaScript implementation explicitly if needed. |
 | `Axial.HttpClient` | Yes | No | No | The live `HttpClient` implementation is .NET-only. The package is not packed for Fable. |
-| `Axial.Network` (experimental) | Yes | No | No | Local connections and TCP, on .NET 8 or later. The package is not packed for Fable. |
+| `Axial.Network` (experimental) | Yes | No | No | Local connections, TCP and serial lines, on .NET 8 or later. The package is not packed for Fable. |
 | `Axial.Process` | Yes | API only | API only | Process plans are portable; live child-process execution is .NET-only. |
 | `Axial.Hosting` | Yes | No | No | Standalone .NET and Microsoft Generic Host integration. |
 | `Axial.Hosting.Node` | No | Yes | No | Node signals, arguments, exit code, and `process.env`. |

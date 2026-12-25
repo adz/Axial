@@ -5,6 +5,7 @@ open System.Collections.Concurrent
 open System.Collections.Generic
 open System.IO
 open System.IO.Pipes
+open System.IO.Ports
 open System.Net
 open System.Net.Sockets
 open System.Text
@@ -12,7 +13,47 @@ open System.Threading
 open System.Threading.Tasks
 open Axial
 
-/// <summary>Where a program listens, or what it connects to. Create one with <c>Network.local</c> or <c>Network.tcp</c>.</summary>
+/// <summary>The bit that a serial line adds to each byte, with which the other side can find a mistake.</summary>
+[<RequireQualifiedAccess>]
+type SerialParity =
+    | None
+    | Even
+    | Odd
+
+/// <summary>How many stop bits follow each byte on a serial line.</summary>
+[<RequireQualifiedAccess>]
+type SerialStopBits =
+    | One
+    | Two
+
+/// <summary>A serial port and its settings, which have to be those of the device at the other end.</summary>
+/// <example>
+/// <code>
+/// Network.serial { SerialLine.at "/dev/ttyUSB0" 19200 with Parity = SerialParity.Even }
+/// </code>
+/// </example>
+type SerialLine =
+    { /// The name that the system gives the port: <c>/dev/ttyUSB0</c>, <c>COM3</c>.
+      Port: string
+      /// Bits per second.
+      BaudRate: int
+      /// 5 to 8.
+      DataBits: int
+      Parity: SerialParity
+      StopBits: SerialStopBits }
+
+    /// <summary>A port with 8 data bits, no parity and one stop bit.</summary>
+    static member at (port: string) (baudRate: int) =
+        { Port = port
+          BaudRate = baudRate
+          DataBits = 8
+          Parity = SerialParity.None
+          StopBits = SerialStopBits.One }
+
+/// <summary>
+/// Where a program listens, or what it connects to. Create one with <c>Network.local</c>, <c>Network.tcp</c> or
+/// <c>Network.serial</c>.
+/// </summary>
 [<RequireQualifiedAccess>]
 type Endpoint =
     /// A connection that stays on this computer and is open to the same user only: a named pipe, which is a Unix socket
@@ -20,6 +61,8 @@ type Endpoint =
     | Local of name: string
     /// A TCP host and port. To listen on every address of this computer, use the host <c>*</c>.
     | Tcp of host: string * port: int
+    /// A serial port of this computer. Both sides connect: nobody listens on a serial line.
+    | Serial of SerialLine
 
     override this.ToString() =
         match this with
@@ -27,6 +70,7 @@ type Endpoint =
         // An IPv6 address has colons of its own.
         | Tcp(host, port) when host.Contains ':' -> "[" + host + "]:" + string port
         | Tcp(host, port) -> host + ":" + string port
+        | Serial line -> line.Port
 
 /// <summary>Why a network operation failed.</summary>
 [<RequireQualifiedAccess>]
@@ -152,11 +196,16 @@ module internal Live =
 
     let private dispose (it: IDisposable) = Flow.sync it.Dispose
 
-    /// A stream with what is known of its other side. A local connection has no socket.
+    /// A stream with what is known of its other side. Only TCP has a socket.
     type private Opened =
         { Stream: Stream
           Remote: Endpoint
           Socket: Socket option }
+
+        member this.IsSerial =
+            match this.Remote with
+            | Endpoint.Serial _ -> true
+            | _ -> false
 
     let private overPipe endpoint (pipe: Stream) = { Stream = pipe; Remote = endpoint; Socket = None }
 
@@ -180,7 +229,21 @@ module internal Live =
         flow {
             let stream = opened.Stream
             let! turn = Semaphore.make 1
+            let! gone = Deferred.make ()
             let chunk = Array.zeroCreate<byte> 65536
+
+            let portGone = NetworkError.ConnectionLost "the port is gone"
+
+            /// .NET stops working on a serial port as soon as it finds it gone, and whatever is read or written after
+            /// that waits for good. So the first failure ends everything that waits and all that comes later.
+            let whileThere (operation: Flow<unit, NetworkError, 'value>) =
+                let ended = Deferred.await gone |> Flow.bind (fun () -> Flow.fail portGone)
+
+                if opened.IsSerial then
+                    Flow.race ended operation
+                    |> Flow.tapError (fun error -> Flow.sync (fun () -> Deferred.failNow error gone |> ignore))
+                else
+                    operation
 
             let receive =
                 attempt lost (fun stop -> task {
@@ -188,12 +251,20 @@ module internal Live =
                     | 0 -> return None
                     | count -> return Some(Array.sub chunk 0 count)
                 })
+                |> Flow.bind (function
+                    // Nobody closes a serial line in good order.
+                    | None when opened.IsSerial -> Flow.fail portGone
+                    | received -> Flow.succeed received)
+                |> whileThere
 
+            // A flush of a serial port waits for the wire and cannot be stopped. The write has ended when the system has
+            // the bytes.
             let send (bytes: byte array) =
                 attempt lost (fun stop -> task {
                     do! stream.WriteAsync(bytes.AsMemory(), stop)
-                    do! stream.FlushAsync stop
+                    if not opened.IsSerial then do! stream.FlushAsync stop
                 })
+                |> whileThere
 
             let keepAlive = opened.Socket |> Option.map keepAlive |> Option.defaultValue ignore
             return Connection(opened.Remote, keepAlive, receive, send, stream.Dispose, turn)
@@ -240,6 +311,32 @@ module internal Live =
 
                 attempt refused (opening (fun () -> new TcpClient(NoDelay = true)) start)
                 |> Flow.map overTcp
+            | Endpoint.Serial line ->
+                let create () =
+                    let parity =
+                        match line.Parity with
+                        | SerialParity.None -> Parity.None
+                        | SerialParity.Even -> Parity.Even
+                        | SerialParity.Odd -> Parity.Odd
+
+                    let stopBits =
+                        match line.StopBits with
+                        | SerialStopBits.One -> StopBits.One
+                        | SerialStopBits.Two -> StopBits.Two
+
+                    new SerialPort(line.Port, line.BaudRate, parity, line.DataBits, stopBits)
+
+                // The library says "denied" for a port that is not there too.
+                let refused (error: exn) =
+                    match error with
+                    | :? UnauthorizedAccessException ->
+                        let reason = "the port is not there, another program has it open, or this user may not open it"
+                        Some(NetworkError.ConnectFailed(endpoint, reason))
+                    | :? ArgumentException -> Some(NetworkError.ConnectFailed(endpoint, error.Message))
+                    | error -> refused error
+
+                attempt refused (opening create (fun port _ -> port.Open(); Task.CompletedTask))
+                |> Flow.map (fun port -> { Stream = port.BaseStream; Remote = endpoint; Socket = None })
 
         Flow.scopeAcquireRelease opened (fun opened -> dispose opened.Stream) |> Flow.bind connectionOf
 
@@ -342,7 +439,8 @@ module internal Live =
             Flow.attemptBlocking (fun _ ->
                 match endpoint with
                 | Endpoint.Local name -> listenLocal endpoint name
-                | Endpoint.Tcp(host, port) -> listenTcp host port)
+                | Endpoint.Tcp(host, port) -> listenTcp host port
+                | Endpoint.Serial _ -> raise (IOException "nobody listens on a serial line; connect to it on both sides"))
             |> Flow.recover failed
 
         Flow.scopeAcquireRelease start (fun listener -> Flow.sync listener.Close)
@@ -374,6 +472,11 @@ module Network =
             invalidArg (nameof port) "A TCP port is a number from 0 to 65535."
 
         Endpoint.Tcp(host, port)
+
+    /// <summary>A serial port. Start from <c>SerialLine.at</c>, which has the usual settings.</summary>
+    let serial (line: SerialLine) : Endpoint =
+        if String.IsNullOrWhiteSpace line.Port then invalidArg (nameof line) "A serial line needs the name of a port."
+        Endpoint.Serial line
 
     /// <summary>Connects. The connection closes when the current scope closes.</summary>
     /// <remarks>
@@ -704,7 +807,8 @@ type TestNetwork() =
 
             let remoteOfClient =
                 match endpoint with
-                | Endpoint.Local _ -> endpoint
+                | Endpoint.Local _
+                | Endpoint.Serial _ -> endpoint
                 | Endpoint.Tcp _ -> client
 
             let ending remote (inward: Queue<byte array option>) (outward: Queue<byte array option>) turn (mine: bool ref) (theirs: bool ref) =

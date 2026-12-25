@@ -328,6 +328,8 @@ let private builtInRuleTable: EffectRule list =
           "listens on a named pipe directly, bypassing the explicit network service" "Axial.Network's INetwork service"
       rule "network.socket" "Axial.Network" "network" (ConstructorOf "System.Net.Sockets.Socket")
           "opens a socket directly, bypassing the explicit network service" "Axial.Network's INetwork service; for a socket it does not offer, a file that claims the network capability"
+      rule "network.serial-port" "Axial.Network" "network" (ConstructorOf "System.IO.Ports.SerialPort")
+          "opens a serial port directly, bypassing the explicit network service" "Axial.Network's INetwork service"
       rule "network.udp-client" "Axial.Network" "network" (ConstructorOf "System.Net.Sockets.UdpClient")
           "opens a UDP socket directly, bypassing the explicit network service" "a file that claims the network capability; Axial.Network does not offer UDP yet"
 

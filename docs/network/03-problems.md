@@ -49,6 +49,9 @@ After 10 seconds without data the system asks whether the other computer is ther
 `ConnectionLost` after 20 seconds at most. The computer answers these questions, not the program on it, so give every
 request a time limit as well.
 
+A serial line says nothing when a device is switched off. When the port itself goes, as with a USB adapter that is pulled
+out, reading and sending fail with `ConnectionLost`. Connect again: `ConnectFailed` says that the port is not back yet.
+
 ## Try again
 
 `Network.connect` tries once. For TCP the system decides how long that takes, which can be minutes when a computer

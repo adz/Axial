@@ -481,7 +481,7 @@ module NetworkTests =
 
     /// The system's own list says which connections it will ask: the timer of kind 2.
     let private isWatched endpoint =
-        let port = match endpoint with Endpoint.Tcp(_, port) -> port | Endpoint.Local _ -> 0
+        let port = match endpoint with Endpoint.Tcp(_, port) -> port | _ -> 0
 
         IO.File.ReadAllLines "/proc/net/tcp"
         |> Array.exists (fun line ->

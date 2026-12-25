@@ -11,6 +11,7 @@
   <ItemGroup>
     <Compile Include="FramingTests.fs" />
     <Compile Include="NetworkTests.fs" />
+    <Compile Include="SerialTests.fs" />
   </ItemGroup>
 
   <ItemGroup>

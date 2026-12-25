@@ -18,7 +18,7 @@ its guardrail on.
 | `Axial.FileSystem` | `System.IO.File` and `System.IO.Directory` |
 | `Axial.Process` | `Process.Start` |
 | `Axial.HttpClient` | `new HttpClient` |
-| `Axial.Network` | `TcpClient`, `TcpListener`, `UdpClient`, `Socket`, `NamedPipeServerStream`, `NamedPipeClientStream` |
+| `Axial.Network` | `TcpClient`, `TcpListener`, `UdpClient`, `Socket`, `SerialPort`, `NamedPipeServerStream`, `NamedPipeClientStream` |
 
 Change the set with MSBuild items, in a project file or `Directory.Build.props`:
 
