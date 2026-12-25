@@ -118,25 +118,25 @@ module SubscriptionTests =
             do! Flow.sleep (TimeSpan.FromMilliseconds 100.0)
             return $"result-{query}"
         }
-        // Inbox.stream, with each pull counted: the fourth pull starts only after the third query was handed on.
-        let pulls = ref 0
-        let fourthPull = TaskCompletionSource<unit>(TaskCreationOptions.RunContinuationsAsynchronously)
         let source =
-            FlowStream.repeatFlow (Flow.delay (fun () ->
-                if Interlocked.Increment(&pulls.contents) = 4 then fourthPull.TrySetResult() |> ignore
-                Dequeue.take inbox.Queue))
+            Inbox.stream inbox
             |> FlowStream.debounce (TimeSpan.FromMilliseconds 300.0)
             |> FlowStream.switchMapFlow search
             |> FlowStream.map (fun result -> $"found:{result}")
         let subscription = Sub.OfFlowStream.subscribe ["search"] test.Runtime source (fun error -> $"error:{error}")
         use active = TestRuntime.subscribe subscription test |> List.head
-        Assert.True(Inbox.post "a" inbox)
-        Assert.True(Inbox.post "ab" inbox)
-        Assert.True(Inbox.post "abc" inbox)
-        // The debounce re-arms per item. The fourth pull proves the whole burst was handed to the debounce, and the
-        // armed timer proves it is now waiting out the quiet period for the last query.
-        Assert.True(fourthPull.Task.Wait(5000))
-        Assert.True(SpinWait.SpinUntil((fun () -> clock.Sleepers > 0), 5000))
+        // The debounce reads from a queue, so a query that was taken from the inbox may not have its timer yet. Each is
+        // typed 10 ms after the one before, so that its timer can be told from theirs.
+        let typed (query: string) (at: float) =
+            Assert.True(Inbox.post query inbox)
+            let deadline = Some(TimeSpan.FromMilliseconds(at + 300.0))
+            Assert.True(SpinWait.SpinUntil((fun () -> clock.LastDeadline = deadline), 5000), $"no timer for {query}")
+
+        typed "a" 0.0
+        clock.AdvanceBy(TimeSpan.FromMilliseconds 10.0)
+        typed "ab" 10.0
+        clock.AdvanceBy(TimeSpan.FromMilliseconds 10.0)
+        typed "abc" 20.0
         clock.AdvanceBy(TimeSpan.FromMilliseconds 300.0)
         Assert.True(searching.Task.Wait(5000))
         Assert.True(SpinWait.SpinUntil((fun () -> clock.Sleepers > 0), 5000))
