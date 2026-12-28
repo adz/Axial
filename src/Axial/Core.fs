@@ -493,7 +493,8 @@ type FiberObserver =
         OnUnobservedDefect: FiberMetadata option -> exn -> unit
         /// <summary>
         /// Parallel branches failed at the same moment, and a handler such as <c>Flow.recover</c>, or <c>and!</c>, went on
-        /// with the first typed failure. Called once for each of the others, whose value the exception holds.
+        /// with the first typed failure. Called once for each of the others, whose value the exception holds. An exception
+        /// from this hook goes to <c>OnUnobservedDefect</c>, without metadata.
         /// </summary>
         OnDroppedFailure: UnrecoveredFailureException -> unit
     }
@@ -510,6 +511,19 @@ module FiberObserver =
             OnUnobservedDefect = fun _ _ -> ()
             OnDroppedFailure = ignore
         }
+
+    let internal notifyUnobservedDefect
+        (observer: FiberObserver)
+        (metadata: FiberMetadata option)
+        (defect: exn)
+        : unit =
+        // axial-note swallowed-exn: the unobserved-defect sink is the last reporting destination; recursively reporting its failure would call the same sink.
+        try observer.OnUnobservedDefect metadata defect with _ -> ()
+
+    /// The handler goes on whatever this hook does, so a defect in it is reported like any other that nobody sees.
+    let private tellDroppedFailure (observer: FiberObserver) (failure: UnrecoveredFailureException) : unit =
+        try observer.OnDroppedFailure failure
+        with defect -> notifyUnobservedDefect observer None defect
 
     /// <summary>Combines two observers so every hook runs both, each guarded independently.</summary>
     /// <remarks>Use this to stack integrations, for example telemetry spans plus logging, from one edge-level install.</remarks>
@@ -529,8 +543,8 @@ module FiberObserver =
                     (try second.OnUnobservedDefect metadata defect with _ -> ())
             OnDroppedFailure =
                 fun failure ->
-                    (try first.OnDroppedFailure failure with _ -> ())
-                    (try second.OnDroppedFailure failure with _ -> ())
+                    tellDroppedFailure first failure
+                    tellDroppedFailure second failure
         }
 
     let internal notifyStart (observer: FiberObserver) (metadata: FiberMetadata) : unit =
@@ -541,17 +555,8 @@ module FiberObserver =
         // axial-note swallowed-exn: OnEnd is diagnostic; its failure must not replace the fiber's already settled exit.
         try observer.OnEnd metadata defect with _ -> ()
 
-    let internal notifyUnobservedDefect
-        (observer: FiberObserver)
-        (metadata: FiberMetadata option)
-        (defect: exn)
-        : unit =
-        // axial-note swallowed-exn: the unobserved-defect sink is the last reporting destination; recursively reporting its failure would call the same sink.
-        try observer.OnUnobservedDefect metadata defect with _ -> ()
-
     let internal notifyDroppedFailure (observer: FiberObserver) (failure: 'error) : unit =
-        // axial-note swallowed-exn: a report about a failure that was left out must not change the handler's outcome.
-        try observer.OnDroppedFailure(UnrecoveredFailureException(box failure)) with _ -> ()
+        tellDroppedFailure observer (UnrecoveredFailureException(box failure))
 
 /// <summary>A forked fiber that has settled, as recorded by a <see cref="T:Axial.FiberRegistry" />.</summary>
 type SettledFiber =

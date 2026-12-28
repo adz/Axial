@@ -259,6 +259,22 @@ module ParallelSettlementTests =
         | other -> Assert.Fail $"{other}"
 
     [<Fact>]
+    let ``a defect in the report of a left-out failure is reported itself, also from combined observers`` () =
+        let defects = ResizeArray<string>()
+
+        let broken name =
+            { FiberObserver.none with
+                OnDroppedFailure = fun _ -> invalidOp name
+                OnUnobservedDefect = fun _ defect -> defects.Add $"{name}: {defect.Message}" }
+
+        let handled () : Flow<unit, Never, int> = failingTogether () |> Flow.recover (fun _ -> Flow.ok 0)
+        let alone = handled () |> Flow.withFiberObserver (broken "alone") |> Flow.run ()
+        let both = handled () |> Flow.withFiberObserver (FiberObserver.compose (broken "one") (broken "two")) |> Flow.run ()
+
+        Assert.Equal((Exit.Success 0, Exit.Success 0), (alone, both))
+        Assert.Equal<string list>([ "alone: alone"; "one: one"; "two: two" ], List.ofSeq defects)
+
+    [<Fact>]
     let ``nothing is reported while every failure is still there`` () =
         let _, afterExit = withDropped (failingTogether () |> Flow.exit : Flow<unit, Never, _>)
         let _, afterTap = withDropped (failingTogether () |> Flow.tapError (fun _ -> Flow.ok ()))
