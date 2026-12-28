@@ -262,7 +262,11 @@ module WorkflowConcurrencyTests =
             flow {
                 let! semaphore = Semaphore.make 1
                 let! release = Deferred.make<unit, string, unit, _> ()
-                let! holder = Semaphore.withPermit semaphore (Deferred.await release) |> Flow.fork
+                let! held = Deferred.make<unit, string, unit, _> ()
+                let holding = Deferred.succeed () held |> Flow.bind (fun _ -> Deferred.await release)
+                let! holder = Semaphore.withPermit semaphore holding |> Flow.fork
+                // Without this the waiter may be first, and then it never waits.
+                do! Deferred.await held
                 let! waiter = Semaphore.withPermit semaphore (Flow.succeed ()) |> Flow.fork
 
                 let rec untilQueued remaining =
