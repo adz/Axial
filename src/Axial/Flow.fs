@@ -1553,7 +1553,7 @@ module Flow =
                 |> Execution.fold
                     (Platform.Break >> Execution.ofValue)
                     (fun cause ->
-                        match Cause.untraced cause with
+                        match Cause.forHandler cause with
                         | Cause.Fail error ->
                             let context = scheduleContext time runState attempt loopStarted executionStarted
 
@@ -2804,7 +2804,7 @@ module Flow =
             |> Execution.fold
                 Execution.ofValue
                 (fun cause ->
-                    match Cause.untraced cause with
+                    match Cause.forHandler cause with
                     | Cause.Fail error ->
                         invoke (binder error) environment cancellationToken
                         |> Execution.fold
@@ -3114,7 +3114,7 @@ module Flow =
             |> Execution.fold
                 Execution.ofValue
                 (fun cause ->
-                    match Cause.untraced cause with
+                    match Cause.forHandler cause with
                     | Cause.Fail error -> invoke (fallback error) environment cancellationToken
                     | _ -> Execution.ofCause cause))
 
@@ -3122,9 +3122,9 @@ module Flow =
     /// <remarks>
     /// Like <c>orElseWith</c>, this handles a single <c>Cause.Fail</c>, including traced failures;
     /// unlike <c>orElseWith</c>, the handler may change the error type. <c>foldCauseFlow</c> handles every
-    /// cause, including defects and interruption. Compound causes are not recovered. Because a
-    /// compound cause may contain old typed errors that cannot inhabit the new error channel,
-    /// each old typed failure becomes a <c>Cause.Die</c> containing an <c>UnrecoveredFailureException</c>
+    /// cause, including defects and interruption. When parallel branches fail at the same moment, the handler gets
+    /// the first failure as written; <c>exit</c> shows them all. A typed failure beside a defect or an interruption
+    /// is not recovered: because it cannot inhabit the new error channel, it becomes a <c>Cause.Die</c> containing an <c>UnrecoveredFailureException</c>
     /// whose <c>Value</c> holds the original failure; existing defects, interruption, and structure remain.
     /// If the handler throws, its exception is a defect, except cancellation requested by this flow's
     /// token, which is an interruption.
@@ -3202,7 +3202,7 @@ module Flow =
             |> Execution.fold
                 Execution.ofValue
                 (fun cause ->
-                    match Cause.untraced cause with
+                    match Cause.forHandler cause with
                     | Cause.Fail error ->
                         try invoke (handler error) environment cancellationToken
                         with thrown -> Execution.ofCause (ForeignCancellation.causeOf cancellationToken thrown)
@@ -3220,8 +3220,8 @@ module Flow =
 
     /// <summary>Folds a successful value or a single typed failure into a new flow.</summary>
     /// <remarks>
-    /// Traced typed failures reach <paramref name="onError" />. Defects and interruption pass through, and compound
-    /// causes are retyped without recovery in the same way as <c>recover</c>.
+    /// Traced typed failures reach <paramref name="onError" />, and so does the first of several. Defects and
+    /// interruption pass through, with a typed failure beside them retyped in the same way as in <c>recover</c>.
     /// </remarks>
     /// <param name="onSuccess">A function that returns a new flow from the success value.</param>
     /// <param name="onError">A function that returns a new flow from the typed error.</param>
@@ -3249,7 +3249,7 @@ module Flow =
             |> Execution.fold
                 (fun value -> invoke (onSuccess value) environment cancellationToken)
                 (fun cause ->
-                    match Cause.untraced cause with
+                    match Cause.forHandler cause with
                     | Cause.Fail error ->
                         try invoke (onError error) environment cancellationToken
                         with thrown -> Execution.ofCause (ForeignCancellation.causeOf cancellationToken thrown)
@@ -3260,7 +3260,7 @@ module Flow =
                 match exit with
                 | Exit.Success value -> FlowStep.Next(onSuccess value)
                 | Exit.Failure cause ->
-                    match Cause.untraced cause with
+                    match Cause.forHandler cause with
                     | Cause.Fail error ->
                         try FlowStep.Next(onError error)
                         with thrown -> FlowStep.Failed(ForeignCancellation.causeOf cancellationToken thrown)
@@ -3276,8 +3276,8 @@ module Flow =
     /// <remarks>
     /// Other libraries call this <c>either</c> or <c>match</c>. The handlers return plain values; use
     /// <c>foldFlow</c> when a handler needs to run another flow. Traced typed failures reach
-    /// <paramref name="onError" />. Defects and interruption pass through, and compound causes are retyped without
-    /// recovery in the same way as <c>recover</c>. The result has no typed failure of its own, so its error type is
+    /// <paramref name="onError" />, and so does the first of several. Defects and interruption pass through, with a
+    /// typed failure beside them retyped in the same way as in <c>recover</c>. The result has no typed failure of its own, so its error type is
     /// free.
     /// </remarks>
     /// <param name="onSuccess">A function that maps the success value.</param>
@@ -3301,7 +3301,7 @@ module Flow =
             |> Execution.fold
                 (fun value -> Execution.ofValue (onSuccess value))
                 (fun cause ->
-                    match Cause.untraced cause with
+                    match Cause.forHandler cause with
                     | Cause.Fail error ->
                         try Execution.ofValue (onError error)
                         with thrown -> Execution.ofCause (ForeignCancellation.causeOf cancellationToken thrown)

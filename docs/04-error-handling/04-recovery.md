@@ -15,9 +15,27 @@ interruption pass through both unchanged. Use [`Flow.foldCauseFlow`](/api/Axial.
 when the handler must inspect the full cause, including defects and interruption, and
 [`Flow.exit`](/api/Axial.Flow.html#Axial.Flow.exit) to get that cause as an `Exit` value.
 
+## When two branches fail at once
+
+Steps that run at the same time stop each other: the first failure interrupts the rest. Two can still fail at the same
+moment. The handler then gets the first one as written, and `Flow.exit` shows both, as `Cause.Both`.
+
+To report *every* failure, let each step finish. Turn its failure into a value before the steps run together:
+
+```fsharp transcript
+> let loadCount (name: string) : Flow<string, int> = if name = "" then Flow.fail "no name" else Flow.ok name.Length;;
+> flow {
+-     let! first = loadCount "" |> Flow.fold Ok Error
+-     and! second = loadCount "" |> Flow.fold Ok Error
+-     return first, second
+- }
+- |> Flow.run ();;
+val it: Exit<(Result<int,string> * Result<int,string>),Never> = Success (Error "no name", Error "no name")
+```
+
 ## When error types change
 
-A compound cause is never recovered. When changing error types, each old typed failure becomes a `Cause.Die`
+A typed failure beside a defect or an interruption is not recovered. When changing error types, it becomes a `Cause.Die`
 containing an `UnrecoveredFailureException`. Its `Value` retains the original failure as `obj`; the wrapper's message
 renders it AOT-safely. The compound structure, existing defects, and interruptions remain.
 

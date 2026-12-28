@@ -1,6 +1,7 @@
 namespace Axial.Tests
 
 open System
+open System.Threading
 open System.Threading.Tasks
 open Axial
 open Swensen.Unquote
@@ -159,3 +160,70 @@ module ParallelSettlementTests =
     let ``race fails with a defect when a branch throws while starting`` () =
         test <@ isDefect (run (Flow.race (throwing ()) (Flow.ok 2))) @>
         test <@ isDefect (run (Flow.race (Flow.ok 1) (throwing ()))) @>
+
+    /// Two flows that fail at the same moment: each waits until both have started, and neither can be called off.
+    let private failingTogether () =
+        let started = new CountdownEvent(2)
+
+        let failing (error: string) : Flow<unit, string, int> =
+            Flow.fromTaskResult (fun _ ->
+                task {
+                    started.Signal() |> ignore
+                    do! Task.Run(fun () -> started.Wait())
+                    return Error error
+                })
+
+        Flow.zipPar (failing "left") (failing "right") |> Flow.map (fun (left, right) -> left + right)
+
+    [<Fact>]
+    let ``typed failures of both branches reach the handler as the first one`` () =
+        let handled: (string * Flow<unit, string, string>) list =
+            [ "recover", failingTogether () |> Flow.map string |> Flow.recover Flow.ok
+              "orElseWith", failingTogether () |> Flow.map string |> Flow.orElseWith Flow.ok
+              "fold", failingTogether () |> Flow.fold string id
+              "foldFlow", failingTogether () |> Flow.foldFlow (string >> Flow.ok) Flow.ok ]
+
+        for name, source in handled do
+            Assert.Equal((name, Exit.Success "left"), (name, source |> Flow.run ()))
+
+    [<Fact>]
+    let ``a retry and a tap see the first of two typed failures`` () =
+        let mutable tapped = []
+        let mutable attempts = 0
+
+        let source =
+            Flow.delay (fun () ->
+                attempts <- attempts + 1
+                if attempts = 1 then failingTogether () else Flow.ok 3)
+            |> Flow.tapError (fun error -> flow { tapped <- error :: tapped })
+            |> Flow.retry (Schedule.recurs 1)
+
+        Assert.Equal(Exit.Success 3, source |> Flow.run ())
+        Assert.Equal<string list>([ "left" ], tapped)
+
+    [<Fact>]
+    let ``Flow.exit still shows both typed failures`` () =
+        match failingTogether () |> Flow.run () with
+        | Exit.Failure cause -> Assert.Equal<string list>([ "left"; "right" ], Cause.failures cause)
+        | Exit.Success value -> Assert.Fail $"succeeded with {value}"
+
+    [<Fact>]
+    let ``a defect beside a typed failure is not recovered`` () =
+        let started = new CountdownEvent(2)
+
+        let together finish : Flow<unit, string, int> =
+            Flow.fromTaskResult (fun _ ->
+                task {
+                    started.Signal() |> ignore
+                    do! Task.Run(fun () -> started.Wait())
+                    return finish ()
+                })
+
+        let source =
+            Flow.zipPar (together (fun () -> Error "typed")) (together (fun () -> invalidOp "defect"))
+            |> Flow.map fst
+            |> Flow.recover (fun (_: string) -> Flow.ok 0 : Flow<unit, string, int>)
+
+        match source |> Flow.run () with
+        | Exit.Failure cause -> Assert.Contains(Cause.defects cause, fun error -> error.Message = "defect")
+        | Exit.Success _ -> Assert.Fail "the defect was swallowed"

@@ -53,7 +53,9 @@ val it: Exit<int,string> = Failure (Fail "no name")
 ```
 
 `Flow.zipParFirst` is the function form. It differs from `Flow.zipPar` only when both flows fail: `zipPar` reports
-both errors as `Cause.Both`, while `and!` and `zipParFirst` report the first one. Defects are never dropped.
+both errors as `Cause.Both`, while `and!` and `zipParFirst` report the first one. A handler such as `Flow.recover` gets
+the first one either way. Defects are never dropped. To report every failure, see
+[Recovery](/error-handling/recovery.html#when-two-branches-fail-at-once).
 
 ## Choosing where parallel branches start
 

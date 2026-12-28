@@ -75,6 +75,13 @@ let private aliasName (ns: string) (name: string) =
     | "Microsoft.FSharp.Core.Unit" -> Some "unit" | _ -> None
 let private isFunctionType t =
     match t with Named(ns, name, args) -> (ns + "." + name).Contains("FSharpFunc") && args.Length = 2 | _ -> false
+/// The items of a tuple. .NET keeps at most seven beside each other, and the rest in a tuple in the eighth place.
+let rec private tupleItems t =
+    match t with
+    | Named("System", "Tuple`8", args) -> List.take 7 args @ tupleItems (List.item 7 args)
+    | Named("System", name, args) when name.StartsWith("Tuple`", StringComparison.Ordinal) -> args
+    | other -> [ other ]
+
 let private isTupleLike t =
     match t with
     | Tuple _ -> true
@@ -108,9 +115,7 @@ let rec formatType (t: TypeRef) : string =
             | "System.Collections.Generic.IEnumerable`1", [ value ] -> $"seq<{formatType value}>"
             | "System.Threading.Tasks.Task`1", [ value ] -> $"Task<{formatType value}>"
             | "System.Threading.Tasks.ValueTask`1", [ value ] -> $"ValueTask<{formatType value}>"
-            | "System.Tuple`2", [ a; b ] -> $"{formatArg a} * {formatArg b}"
-            | "System.Tuple`3", [ a; b; c ] -> $"{formatArg a} * {formatArg b} * {formatArg c}"
-            | "System.Tuple`4", [ a; b; c; d ] -> $"{formatArg a} * {formatArg b} * {formatArg c} * {formatArg d}"
+            | _ when isTupleLike t -> tupleItems t |> List.map formatArg |> String.concat " * "
             | _ ->
                 let baseName = splitGenericName name |> fst
                 let short = match baseName.LastIndexOf '+' with -1 -> baseName | index -> baseName.Substring(index + 1)

@@ -146,6 +146,26 @@ module Cause =
         | Cause.Traced(inner, _) -> untraced inner
         | other -> other
 
+    /// What a handler of typed failures acts on: the first failure as written when there are only typed failures, such as
+    /// those of two parallel branches that failed at the same moment. A defect or an interruption beside them stays.
+    let internal forHandler (cause: Cause<'error>) : Cause<'error> =
+        let rec first inner =
+            match inner with
+            | Cause.Fail _ -> ValueSome inner
+            | Cause.Traced(inner, _) -> first inner
+            | Cause.Both(left, right)
+            | Cause.Then(left, right) ->
+                match first left with
+                | ValueSome _ as found when (first right).IsSome -> found
+                | _ -> ValueNone
+            | Cause.Die _
+            | Cause.Interrupt -> ValueNone
+
+        match untraced cause with
+        | Cause.Both _
+        | Cause.Then _ as compound -> first compound |> ValueOption.defaultValue compound
+        | single -> single
+
     /// <summary>Returns every typed failure value contained in a cause tree.</summary>
     let rec failures (cause: Cause<'error>) : 'error list =
         match cause with
