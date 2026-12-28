@@ -279,7 +279,7 @@ module FiberTelemetry =
     /// span is opened, so code inside the fiber parents to the workflow span, not the fiber span.
     /// </remarks>
     let observerWithSpans : FiberObserver =
-        {
+        { FiberObserver.none with
             OnStart =
                 fun metadata ->
                     let previous = System.Diagnostics.Activity.Current
@@ -372,7 +372,7 @@ module FiberMetrics =
 
     /// <summary>A fiber observer that records the runtime metrics above. Compose it with other observers.</summary>
     let observer : FiberObserver =
-        {
+        { FiberObserver.none with
             OnStart =
                 fun _ ->
                     started.Add 1L

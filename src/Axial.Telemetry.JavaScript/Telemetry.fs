@@ -348,7 +348,7 @@ module FiberTelemetry =
     /// fibers can stay on the defect-only <c>observer</c>.
     /// </summary>
     let observerWithSpans : FiberObserver =
-        {
+        { FiberObserver.none with
             OnStart =
                 fun metadata ->
                     match Otel.current () with
