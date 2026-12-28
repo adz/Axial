@@ -23,16 +23,17 @@ handler or `and!` leaves out goes to the [fiber observer](/concurrency-and-state
 which `Axial.Hosting` logs as a warning.
 
 To report *every* failure, let each step finish. [`Flow.result`](/api/Axial.Flow.html#Axial.Flow.result) turns the
-failure of a step into a value:
+failure of a step into a value. `Never` in the type says that no typed failure is left:
 
 ```fsharp transcript
 > let loadCount (name: string) : Flow<string, int> = if name = "" then Flow.fail "no name" else Flow.ok name.Length;;
-> flow {
--     let! first = loadCount "" |> Flow.result
--     and! second = loadCount "" |> Flow.result
--     return first, second
-- }
-- |> Flow.run ();;
+> let counts : Flow<Never, Result<int, string> * Result<int, string>> =
+-     flow {
+-         let! first = loadCount "" |> Flow.result
+-         and! second = loadCount "" |> Flow.result
+-         return first, second
+-     };;
+> counts |> Flow.run ();;
 val it: Exit<(Result<int,string> * Result<int,string>),Never> = Success (Error "no name", Error "no name")
 ```
 
