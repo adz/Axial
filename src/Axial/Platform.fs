@@ -2124,9 +2124,85 @@ type Signal<'value> =
     { mutable Value: 'value option
       mutable Waiters: ('value -> unit) list }
 #else
-/// A single-assignment async rendezvous cell. .NET backs this with a
-/// <see cref="T:System.Threading.Tasks.TaskCompletionSource`1" />.
-type Signal<'value> = TaskCompletionSource<'value>
+/// One wait for a signal. It completes with <c>true</c> when the signal resolves and <c>false</c> when the wait is
+/// cancelled, whichever happens first.
+[<AllowNullLiteral; Sealed>]
+type SignalWait() =
+    inherit TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
+    member val Previous: SignalWait = null with get, set
+    member val Next: SignalWait = null with get, set
+
+/// A single-assignment async rendezvous cell. Resolving it and cancelling a wait settle the same
+/// <see cref="T:Axial.Platform.SignalWait" />, which the waiting fiber awaits directly. <c>Task.WhenAny</c> over two
+/// sources that run continuations asynchronously would pass through the thread pool before it returns to the fiber's
+/// own scheduler, so a scheduler that decides the order of work would not see that the fiber is ready.
+[<Sealed>]
+type Signal<'value>() =
+    let gate = obj ()
+    let mutable value = Unchecked.defaultof<'value>
+    let mutable first: SignalWait = null
+    let mutable last: SignalWait = null
+
+    [<VolatileField>]
+    let mutable isResolved = false
+
+    member _.IsResolved = isResolved
+
+    /// The value, once <c>IsResolved</c>.
+    member _.Value = value
+
+    member _.Resolve(result: 'value) : bool =
+        let mutable wait: SignalWait = null
+
+        let isFirst =
+            lock gate (fun () ->
+                if isResolved then
+                    false
+                else
+                    value <- result
+                    isResolved <- true
+                    true)
+
+        if isFirst then
+            // Nobody enters or leaves the list any more.
+            wait <- first
+            first <- null
+            last <- null
+
+            while not (isNull wait) do
+                let next = wait.Next
+                wait.Previous <- null
+                wait.Next <- null
+                wait.TrySetResult true |> ignore
+                wait <- next
+
+        isFirst
+
+    /// A wait in the order of arrival, or <c>null</c> when the signal has resolved.
+    member _.Enter() : SignalWait =
+        lock gate (fun () ->
+            if isResolved then
+                null
+            else
+                let wait = SignalWait()
+
+                if isNull last then
+                    first <- wait
+                else
+                    wait.Previous <- last
+                    last.Next <- wait
+
+                last <- wait
+                wait)
+
+    /// Forgets a cancelled wait, so a signal that lives long keeps nothing of it.
+    member _.Leave(wait: SignalWait) =
+        lock gate (fun () ->
+            if not isResolved then
+                if isNull wait.Previous then first <- wait.Next else wait.Previous.Next <- wait.Next
+                if isNull wait.Next then last <- wait.Previous else wait.Next.Previous <- wait.Previous
+                wait.Previous <- null
+                wait.Next <- null)
 #endif
 
 /// Creates a new, unresolved signal.
@@ -2134,7 +2210,7 @@ let newSignal<'value> () : Signal<'value> =
 #if FABLE_COMPILER
     { Value = None; Waiters = [] }
 #else
-    TaskCompletionSource<'value>(TaskCreationOptions.RunContinuationsAsynchronously)
+    Signal<'value>()
 #endif
 
 /// Resolves the signal with a value. Idempotent: returns <c>true</c> only to the caller that won the race to
@@ -2153,7 +2229,7 @@ let resolveSignal (signal: Signal<'value>) (value: 'value) : bool =
 
         true
 #else
-    signal.TrySetResult value
+    signal.Resolve value
 #endif
 
 /// Returns the value if the signal has resolved, otherwise <c>None</c>.
@@ -2161,7 +2237,7 @@ let pollSignal (signal: Signal<'value>) : 'value option =
 #if FABLE_COMPILER
     signal.Value
 #else
-    if signal.Task.IsCompleted then Some signal.Task.Result else None
+    if signal.IsResolved then Some signal.Value else None
 #endif
 
 /// Awaits the signal's value as an execution, observing cancellation as an interruption. Multiple callers may
@@ -2204,26 +2280,29 @@ let awaitSignal (signal: Signal<'value>) (cancellationToken: CancellationToken) 
                         if settled.Value then disposable.Dispose() else registration.Value <- Some disposable)
             }
 #else
-    ValueTask<Exit<'value, 'error>>(
-        task {
-            if cancellationToken.IsCancellationRequested then
-                return Exit.Failure Cause.Interrupt
-            else
-                let cancellation = TaskCompletionSource<unit>(TaskCreationOptions.RunContinuationsAsynchronously)
+    if cancellationToken.IsCancellationRequested then
+        ofExit (Exit.Failure Cause.Interrupt)
+    else
+        let wait = signal.Enter()
 
-                let registration =
-                    cancellationToken.Register(fun () -> cancellation.TrySetResult() |> ignore)
+        if isNull wait then
+            ofExit (Exit.Success signal.Value)
+        else
+            ValueTask<Exit<'value, 'error>>(
+                task {
+                    let registration = cancellationToken.Register(fun () -> wait.TrySetResult false |> ignore)
 
-                try
-                    let! completed = Task.WhenAny(signal.Task :> Task, cancellation.Task :> Task)
+                    try
+                        let! isResolved = wait.Task
 
-                    if obj.ReferenceEquals(completed, signal.Task :> Task) then
-                        return Exit.Success signal.Task.Result
-                    else
-                        return Exit.Failure Cause.Interrupt
-                finally
-                    registration.Dispose()
-        })
+                        if isResolved then
+                            return Exit.Success signal.Value
+                        else
+                            signal.Leave wait
+                            return Exit.Failure Cause.Interrupt
+                    finally
+                        registration.Dispose()
+                })
 #endif
 
 /// Awaits the first fiber exit without interrupting the remaining fibers.
@@ -2360,14 +2439,39 @@ let startDeed (deed: unit -> Deed) (onError: exn -> unit) : unit =
 // ---------------------------------------------------------------------------------------------
 
 #if !FABLE_COMPILER
+/// Awaits a source of the test clock. Its own options decide where the continuations run.
+let awaitSource (signal: TaskCompletionSource<'value>) (cancellationToken: CancellationToken) : Execution<'value, 'error> =
+    ValueTask<Exit<'value, 'error>>(
+        task {
+            if cancellationToken.IsCancellationRequested then
+                return Exit.Failure Cause.Interrupt
+            else
+                let cancellation = TaskCompletionSource<unit>(TaskCreationOptions.RunContinuationsAsynchronously)
+
+                let registration =
+                    cancellationToken.Register(fun () -> cancellation.TrySetResult() |> ignore)
+
+                try
+                    let! completed = Task.WhenAny(signal.Task :> Task, cancellation.Task :> Task)
+
+                    if obj.ReferenceEquals(completed, signal.Task :> Task) then
+                        return Exit.Success signal.Task.Result
+                    else
+                        return Exit.Failure Cause.Interrupt
+                finally
+                    registration.Dispose()
+        })
+
 /// A time source that moves only when a test advances it. Sleepers wake in deadline order, and a cancelled sleep
 /// is forgotten, so <c>Sleepers</c> counts only fibers genuinely waiting on time.
 type ManualTime() =
     let gate = obj ()
     let mutable now = TimeSpan.Zero
     let mutable order = 0L
-    let sleepers = System.Collections.Generic.List<TimeSpan * int64 * Signal<unit>>()
-    let mutable changed = newSignal<unit>()
+    let sleepers = System.Collections.Generic.List<TimeSpan * int64 * TaskCompletionSource<unit>>()
+    // `ManualClock.Changed` shows this source to tests as it is.
+    let newChanged () = TaskCompletionSource<unit>(TaskCreationOptions.RunContinuationsAsynchronously)
+    let mutable changed = newChanged ()
 
     /// A signal that resolves whenever a new sleep is registered.
     member _.Changed = lock gate (fun () -> changed)
@@ -2412,7 +2516,7 @@ type ManualTime() =
                 ready)
 
         for _, _, signal in due do
-            resolveSignal signal () |> ignore
+            signal.TrySetResult() |> ignore
 
     /// Moves time to the earliest waiting deadline. Returns <c>false</c> when nothing is waiting.
     member _.AdvanceToNextDeadline() =
@@ -2432,7 +2536,7 @@ type ManualTime() =
         match due with
         | None -> false
         | Some ready ->
-            for _, _, signal in ready do resolveSignal signal () |> ignore
+            for _, _, signal in ready do signal.TrySetResult() |> ignore
             true
 
     interface ITimeSource with
@@ -2452,14 +2556,14 @@ type ManualTime() =
                         order <- order + 1L
                         sleepers.Add entry
                         let previous = changed
-                        changed <- newSignal<unit>()
-                        resolveSignal previous () |> ignore
+                        changed <- newChanged ()
+                        previous.TrySetResult() |> ignore
                         entry)
 
                 cancellationToken.Register(fun () -> lock gate (fun () -> sleepers.Remove entry |> ignore))
                 |> ignore
 
-                awaitSignal signal cancellationToken
+                awaitSource signal cancellationToken
 #endif
 
 /// Raw platform constructs that the platform-operation modules expose through a tested service. Keeping them here

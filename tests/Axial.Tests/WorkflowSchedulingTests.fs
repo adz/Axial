@@ -9,8 +9,99 @@ open Axial.Tests.TestSupport
 open Swensen.Unquote
 open Xunit
 
+/// Runs work on the calling thread, one piece at a time, only when it is told to.
+type private StepScheduler() =
+    inherit TaskScheduler()
+    let ready = Collections.Concurrent.ConcurrentQueue<Task>()
+    member private this.Execute work = this.TryExecuteTask work |> ignore
+
+    /// Runs what is ready until nothing is. Work that is still passing through the thread pool is not waited for.
+    /// A waiting task goes back to the context of its thread before its scheduler, so the one of xUnit is set aside.
+    member this.RunReady() =
+        let previous = SynchronizationContext.Current
+        SynchronizationContext.SetSynchronizationContext null
+        try
+            let mutable next = null
+            while ready.TryDequeue(&next) do
+                this.Execute next
+        finally
+            SynchronizationContext.SetSynchronizationContext previous
+
+    member this.Start(flow: Flow<unit, string, 'value>, token: CancellationToken) : Task<Exit<'value, string>> =
+        Task.Factory
+            .StartNew((fun () -> flow.StartAsTask((), token)), CancellationToken.None, TaskCreationOptions.None, this)
+            .Unwrap()
+
+    override _.QueueTask work = ready.Enqueue work
+    override _.TryExecuteTaskInline(_, _) = false
+    override _.GetScheduledTasks() = ready
+
 [<Collection("Process-wide measurements")>]
 module WorkflowSchedulingTests =
+    /// Whoever waits is ready on their own scheduler as soon as they are woken. A scheduler that decides the order of
+    /// work, as in a simulation, would otherwise believe that nothing is left to do.
+    let private isWokenAtOnce (prepare: Flow<unit, string, 'shared>) (wait: 'shared -> Flow<unit, string, 'value>) (wake: 'shared -> Flow<unit, string, unit>) =
+        for _ in 1..50 do
+            let scheduler = StepScheduler()
+            let shared =
+                match prepare.RunSynchronously(()) with
+                | Exit.Success shared -> shared
+                | Exit.Failure cause -> failwith $"{cause}"
+            let waiting = scheduler.Start(wait shared, CancellationToken.None)
+            scheduler.RunReady()
+            Assert.False waiting.IsCompleted
+            scheduler.Start(wake shared, CancellationToken.None) |> ignore
+            scheduler.RunReady()
+            Assert.True(waiting.IsCompleted, "The waiting flow was woken, but was not ready on its scheduler.")
+
+    [<Fact>]
+    let ``a taker is ready on its own scheduler as soon as a value is offered`` () =
+        isWokenAtOnce (Queue.unbounded ()) Dequeue.take (fun queue -> Queue.offer 1 queue |> Flow.map ignore)
+
+    [<Fact>]
+    let ``a waiter for a permit is ready on its own scheduler as soon as one is returned`` () =
+        let prepare = flow {
+            let! semaphore = Semaphore.make 1
+            let! held = Deferred.make<unit, unit, unit, string> ()
+            return semaphore, held
+        }
+        let scheduler = StepScheduler()
+        let semaphore, letGo =
+            match prepare.RunSynchronously(()) with
+            | Exit.Success found -> found
+            | Exit.Failure cause -> failwith $"{cause}"
+        let holding = Deferred.await letGo |> Flow.mapError (fun () -> "failed")
+        let first = scheduler.Start(Semaphore.withPermit semaphore holding, CancellationToken.None)
+        scheduler.RunReady()
+        let second = scheduler.Start(Semaphore.withPermit semaphore (Flow.succeed ()), CancellationToken.None)
+        scheduler.RunReady()
+        Assert.False second.IsCompleted
+        Deferred.succeedNow () letGo |> ignore
+        scheduler.RunReady()
+        Assert.True first.IsCompleted
+        Assert.True second.IsCompleted
+
+    [<Fact>]
+    let ``whoever stops waiting is ready on its own scheduler at once, and the others still wait`` () =
+        let scheduler = StepScheduler()
+        let deferred =
+            match (Deferred.make<unit, string, int, string> ()).RunSynchronously(()) with
+            | Exit.Success found -> found
+            | Exit.Failure cause -> failwith $"{cause}"
+        use stop = new CancellationTokenSource()
+        let first = scheduler.Start(Deferred.await deferred, CancellationToken.None)
+        let stopped = scheduler.Start(Deferred.await deferred, stop.Token)
+        let last = scheduler.Start(Deferred.await deferred, CancellationToken.None)
+        scheduler.RunReady()
+        stop.Cancel()
+        scheduler.RunReady()
+        Assert.True stopped.IsCompleted
+        test <@ stopped.Result = Exit.Failure Cause.Interrupt @>
+        Assert.False(first.IsCompleted || last.IsCompleted)
+        Deferred.succeedNow 7 deferred |> ignore
+        scheduler.RunReady()
+        test <@ first.Result = Exit.Success 7 && last.Result = Exit.Success 7 @>
+
     [<Fact>]
     let ``ManualClock drains a due sleep continuation before advance returns`` () =
         let clock = ManualClock(DateTimeOffset.UnixEpoch)

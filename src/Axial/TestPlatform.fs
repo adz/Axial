@@ -141,7 +141,7 @@ module TestClock =
                 if sleeping >= count then
                     Execution.ofValue (Platform.Break())
                 else
-                    Platform.awaitSignal changed cancellationToken |> Execution.map Platform.Continue))
+                    Platform.awaitSource changed cancellationToken |> Execution.map Platform.Continue))
 
     /// <summary>Advances the clock until the supplied fiber settles, then returns its exit.</summary>
     let driveUntilDone (fiber: Fiber<'error, 'value>) : Flow<'env, 'error, Exit<'value, 'error>> =
