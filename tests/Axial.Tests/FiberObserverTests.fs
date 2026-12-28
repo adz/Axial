@@ -398,6 +398,7 @@ module FiberObserverTests =
                 OnStart = fun _ -> failwith "observer bug"
                 OnEnd = fun _ _ -> failwith "observer bug"
                 OnUnobservedDefect = fun _ _ -> failwith "observer bug"
+                OnDroppedFailure = fun _ -> failwith "observer bug"
             }
 
         let result =

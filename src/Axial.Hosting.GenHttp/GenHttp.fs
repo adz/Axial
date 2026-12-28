@@ -370,14 +370,24 @@ type EndpointOptions =
 
 [<AutoOpen>]
 module FlowEndpoint =
-    let private trySingleFailure (cause: Cause<'error>) : 'error option =
-        let rec loop current =
-            match current with
-            | Cause.Fail error -> Some error
-            | Cause.Traced(inner, _) -> loop inner
-            | _ -> None
+    // Several when parallel branches failed at the same moment; none when a defect or an interruption is among them.
+    let private typedFailures (cause: Cause<'error>) : 'error list =
+        if Cause.isInterrupted cause || not (List.isEmpty (Cause.defects cause)) then [] else Cause.failures cause
 
-        loop cause
+    let private logLeftOut (sink: ILogSink option) (errors: EndpointError<'error> list) =
+        task {
+            for error in errors do
+                let value =
+                    match error with
+                    | EndpointError.InvalidRequest problem -> box (ProblemDetails.toJson problem)
+                    | EndpointError.ApplicationError error -> box error
+                let failure = UnrecoveredFailureException value
+                let warning : Flow<unit, Never, unit> =
+                    Log.warning $"A parallel branch failed as well; the response reports only the first failure. {failure.Message}"
+                let logged = match sink with Some sink -> Flow.withLogSink sink warning | None -> warning
+                let! _ = logged.StartAsTask(())
+                ()
+        }
 
     let private problemResponse (request: IRequest) (problem: ProblemDetails) =
         request
@@ -391,8 +401,8 @@ module FlowEndpoint =
     /// <remarks>
     /// Invalid requests become RFC 9457 responses and typed application failures use <c>mapApplicationError</c>.
     /// A single defect is rethrown unchanged, multiple defects become <c>AggregateException</c>, interruption becomes
-    /// <c>OperationCanceledException</c>, and compound typed-only causes are rejected rather than reduced to an arbitrary
-    /// failure. GenHTTP does not supply a request cancellation token through this adapter.
+    /// <c>OperationCanceledException</c>, and when parallel branches fail at the same moment the first typed failure as
+    /// written decides the response; the others are logged as warnings. GenHTTP does not supply a request cancellation token through this adapter.
     /// </remarks>
     /// <param name="options">Optional log sink; None leaves the runtime default unchanged.</param>
     /// <param name="getAppEnvironment">Constructs or resolves the explicit application environment for the current request.</param>
@@ -431,13 +441,15 @@ module FlowEndpoint =
                     match exit with
                     | Exit.Success (HttpResponse respond) -> return respond request
                     | Exit.Failure cause ->
-                        match trySingleFailure cause with
-                        | Some (EndpointError.InvalidRequest problem) ->
+                        match typedFailures cause with
+                        | EndpointError.InvalidRequest problem :: others ->
+                            do! logLeftOut options.LogSink others
                             return problemResponse request problem
-                        | Some (EndpointError.ApplicationError error) ->
+                        | EndpointError.ApplicationError error :: others ->
+                            do! logLeftOut options.LogSink others
                             let (HttpResponse respond) = mapApplicationError error
                             return respond request
-                        | None ->
+                        | [] ->
                             let defects = Cause.defects cause
 
                             match defects with

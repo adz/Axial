@@ -69,6 +69,8 @@ Look up Axial API signatures, docs, and examples for the installed version with 
   A scoped resource is anything registered this way, plus what Axial registers for you (a hub subscription, a
   `Queue.makeScoped` queue, a forked fiber); it is released when the scope it was registered with closes.
 - In `flow { }`, sibling `and!` bindings run in parallel and return the first failure; plain `let!` is sequential.
+- Parallel steps stop each other at the first typed failure, so a handler gets one. To learn of every failure, turn each
+  into a value: `let! a = Flow.result left` with `and! b = Flow.result right`.
 - Scoped resources in concurrent code:
   - When you receive a concurrent flow's value, you also receive its scoped resources.
   - When you don't receive the value, its scoped resources are released.

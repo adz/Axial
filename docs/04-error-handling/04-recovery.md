@@ -18,15 +18,18 @@ when the handler must inspect the full cause, including defects and interruption
 ## When two branches fail at once
 
 Steps that run at the same time stop each other: the first failure interrupts the rest. Two can still fail at the same
-moment. The handler then gets the first one as written, and `Flow.exit` shows both, as `Cause.Both`.
+moment. The handler then gets the first one as written, and `Flow.exit` shows both, as `Cause.Both`. A failure that a
+handler or `and!` leaves out goes to the [fiber observer](/concurrency-and-state/supervision.html)'s `OnDroppedFailure`,
+which `Axial.Hosting` logs as a warning.
 
-To report *every* failure, let each step finish. Turn its failure into a value before the steps run together:
+To report *every* failure, let each step finish. [`Flow.result`](/api/Axial.Flow.html#Axial.Flow.result) turns the
+failure of a step into a value:
 
 ```fsharp transcript
 > let loadCount (name: string) : Flow<string, int> = if name = "" then Flow.fail "no name" else Flow.ok name.Length;;
 > flow {
--     let! first = loadCount "" |> Flow.fold Ok Error
--     and! second = loadCount "" |> Flow.fold Ok Error
+-     let! first = loadCount "" |> Flow.result
+-     and! second = loadCount "" |> Flow.result
 -     return first, second
 - }
 - |> Flow.run ();;

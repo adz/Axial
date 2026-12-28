@@ -422,6 +422,8 @@ module FiberLoggingTests =
 
         observer.OnEnd metadata (Some defect)
         observer.OnUnobservedDefect (Some metadata) defect
+        observer.OnDroppedFailure(UnrecoveredFailureException "left out")
 
         test <@ logger.Entries |> List.exists (fun (level, _, error) -> level = Microsoft.Extensions.Logging.LogLevel.Error && error = Some defect) @>
         test <@ logger.Entries |> List.exists (fun (level, _, error) -> level = Microsoft.Extensions.Logging.LogLevel.Critical && error = Some defect) @>
+        test <@ logger.Entries |> List.exists (fun (level, _, _) -> level = Microsoft.Extensions.Logging.LogLevel.Warning) @>

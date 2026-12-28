@@ -201,3 +201,39 @@ let ``GenHTTP scoped sink survives default and disabled endpoint policies`` disa
     Assert.Equal("manual", Assert.Single(inner.Entries).Message)
 }
 
+[<Fact>]
+let ``ASP endpoint answers with the first of two failures at the same moment and logs the other`` () = task {
+    let log = Log.memory ()
+    let fail name : Flow<Axial.Hosting.AspNetCore.HttpEndpointEnv<unit>, Axial.Hosting.AspNetCore.EndpointError<string>, IResult> =
+        Flow.fail (Axial.Hosting.AspNetCore.EndpointError.ApplicationError name)
+    let source = Flow.zipPar (fail "inlet") (fail "outlet") |> Flow.map fst
+    use factory = LoggerFactory.Create(fun _ -> ())
+    use services = ServiceCollection().AddSingleton<ILoggerFactory>(factory).BuildServiceProvider()
+    let context = DefaultHttpContext()
+    context.RequestServices <- services
+    let endpoint = Axial.Hosting.AspNetCore.FlowEndpoint.flowEndpointWithOptions
+                       { Axial.Hosting.AspNetCore.EndpointOptions.Default with LogSink = Some(fun _ -> log) } (fun _ -> ()) Results.BadRequest source
+    let! response = endpoint.Invoke context
+    let bad = Assert.IsType<Microsoft.AspNetCore.Http.HttpResults.BadRequest<obj>> response
+    Assert.Equal(box "inlet", bad.Value)
+    let entry = Assert.Single log.Entries
+    Assert.Equal(Axial.LogLevel.Warning, entry.Level)
+    Assert.Contains("outlet", entry.Message)
+}
+
+[<Fact>]
+let ``GenHTTP endpoint maps the first of two failures at the same moment and logs the other`` () = task {
+    let log = Log.memory ()
+    let mapped = ResizeArray<string>()
+    let stop = InvalidOperationException "stop-before-response"
+    let fail name : Flow<Axial.Hosting.GenHttp.HttpEndpointEnv<unit>, Axial.Hosting.GenHttp.EndpointError<string>, Axial.Hosting.GenHttp.HttpResponse> =
+        Flow.fail (Axial.Hosting.GenHttp.EndpointError.ApplicationError name)
+    let source = Flow.zipPar (fail "inlet") (fail "outlet") |> Flow.map fst
+    let endpoint = Axial.Hosting.GenHttp.FlowEndpoint.flowEndpointWithOptions
+                       { Axial.Hosting.GenHttp.EndpointOptions.Default with LogSink = Some log } (fun _ -> ())
+                       (fun error -> mapped.Add error; raise stop) source
+    let! thrown = Assert.ThrowsAsync<InvalidOperationException>(Func<Task>(fun () -> endpoint.Invoke(Unchecked.defaultof<_>).AsTask() :> Task))
+    Assert.Same(stop, thrown)
+    Assert.Equal<string list>([ "inlet" ], List.ofSeq mapped)
+    Assert.Contains("outlet", (Assert.Single log.Entries).Message)
+}

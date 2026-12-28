@@ -162,7 +162,7 @@ module ParallelSettlementTests =
         test <@ isDefect (run (Flow.race (Flow.ok 1) (throwing ()))) @>
 
     /// Two flows that fail at the same moment: each waits until both have started, and neither can be called off.
-    let private failingTogether () =
+    let private pairFailingTogether () =
         let started = new CountdownEvent(2)
 
         let failing (error: string) : Flow<unit, string, int> =
@@ -173,7 +173,10 @@ module ParallelSettlementTests =
                     return Error error
                 })
 
-        Flow.zipPar (failing "left") (failing "right") |> Flow.map (fun (left, right) -> left + right)
+        failing "left", failing "right"
+
+    let private failingTogether () =
+        pairFailingTogether () ||> Flow.zipPar |> Flow.map (fun (left, right) -> left + right)
 
     [<Fact>]
     let ``typed failures of both branches reach the handler as the first one`` () =
@@ -227,3 +230,63 @@ module ParallelSettlementTests =
         match source |> Flow.run () with
         | Exit.Failure cause -> Assert.Contains(Cause.defects cause, fun error -> error.Message = "defect")
         | Exit.Success _ -> Assert.Fail "the defect was swallowed"
+
+    let private withDropped (source: Flow<unit, 'error, 'value>) =
+        let dropped = ResizeArray<obj>()
+        let observer = { FiberObserver.none with OnDroppedFailure = fun failure -> dropped.Add failure.Value }
+        let outcome = source |> Flow.withFiberObserver observer |> Flow.run ()
+        outcome, List.ofSeq dropped
+
+    [<Fact>]
+    let ``the observer hears of the failure that recover leaves out`` () =
+        let handled : Flow<unit, Never, int> = failingTogether () |> Flow.recover (fun _ -> Flow.ok 0)
+        Assert.Equal((Exit.Success 0, [ box "right" ]), withDropped handled)
+
+    [<Fact>]
+    let ``the observer hears of the failure that and! leaves out`` () =
+        let left, right = pairFailingTogether ()
+
+        let outcome, dropped =
+            withDropped (flow {
+                let! first = left
+                and! second = right
+                return first + second
+            })
+
+        match outcome, dropped with
+        | Exit.Failure(Cause.Fail first), [ other ] ->
+            Assert.Equal<string list>([ "left"; "right" ], List.sort [ first; string other ])
+        | other -> Assert.Fail $"{other}"
+
+    [<Fact>]
+    let ``nothing is reported while every failure is still there`` () =
+        let _, afterExit = withDropped (failingTogether () |> Flow.exit : Flow<unit, Never, _>)
+        let _, afterTap = withDropped (failingTogether () |> Flow.tapError (fun _ -> Flow.ok ()))
+        let _, afterOne = withDropped (Flow.fail "only" |> Flow.recover (fun (_: string) -> Flow.ok 0) : Flow<unit, Never, int>)
+        Assert.Equal<obj list>([], afterExit @ afterTap @ afterOne)
+
+    [<Fact>]
+    let ``Flow.result lets every parallel step finish`` () =
+        let left, right = pairFailingTogether ()
+
+        let both : Flow<unit, Never, Result<int, string> * Result<int, string> * Result<int, string>> =
+            flow {
+                let! first = Flow.result left
+                and! second = Flow.result right
+                and! third = Flow.result (Flow.ok 3)
+                return first, second, third
+            }
+
+        Assert.Equal((Exit.Success(Error "left", Error "right", Ok 3), []), withDropped both)
+
+    [<Fact>]
+    let ``the observer hears of a failure beside a branch that throws while starting`` () =
+        let failing : Flow<unit, string, int> = Flow.fail "left"
+        let throwing : Flow<unit, string, int> = Flow(fun _ _ -> raise (InvalidOperationException "broken"))
+        let outcome, dropped = withDropped (Flow.zipParFirst failing throwing)
+
+        match outcome with
+        | Exit.Failure cause -> Assert.Equal("broken", (Assert.Single(Cause.defects cause)).Message)
+        | other -> Assert.Fail $"{other}"
+
+        Assert.Equal<obj list>([ box "left" ], dropped)

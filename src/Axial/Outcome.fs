@@ -39,9 +39,9 @@ module internal OutcomeText =
         | :? string as text -> "\"" + text + "\""
         | other -> plain other
 
-/// <summary>A typed failure retained as a defect when changing a compound cause's error type.</summary>
+/// <summary>A typed failure that no handler acted on: one beside a defect or an interruption, or one of several.</summary>
 type UnrecoveredFailureException(value: obj) =
-    inherit Exception("Unrecovered compound typed failure: " + OutcomeText.value value)
+    inherit Exception("Unrecovered typed failure: " + OutcomeText.value value)
     member _.Value = value
 
 /// <summary>

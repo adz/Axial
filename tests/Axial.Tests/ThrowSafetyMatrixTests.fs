@@ -394,6 +394,7 @@ module ThrowSafetyMatrix =
           die "Flow.foldFlow/onError" (fun c -> c.SrcFail |> Flow.foldFlow Flow.ok (c.Fn<string, Flow<unit, string, int>>()))
           die "Flow.fold/onSuccess" (fun c -> c.Src 1 |> Flow.fold (c.Fn<int, int>()) (fun _ -> 0) : Flow<unit, string, int>)
           die "Flow.fold/onError" (fun c -> c.SrcFail |> Flow.fold id (c.Fn<string, int>()) : Flow<unit, string, int>)
+          die "Flow.result/source" (fun c -> c.Bad |> Flow.result |> Flow.map (function Ok value -> value | Error _ -> 0))
           value "Flow.exit/source" 42 (fun c ->
               c.Bad
               |> Flow.exit

@@ -1495,9 +1495,10 @@ let private keepDefects (first: Cause<'error>) (sibling: Cause<'error>) : Cause<
 
 /// The exit of a fail-first zipPar whose first settled side failed with <paramref name="first" /> and cancelled the
 /// other, which then settled with <paramref name="other" />. A first interruption gives way to a real sibling failure
-/// (the shared source was cancelled by a failure elsewhere); otherwise the first failure wins and any sibling defect
-/// is kept.
+/// (the shared source was cancelled by a failure elsewhere); otherwise the first failure wins, any sibling defect
+/// is kept, and <paramref name="dropped" /> gets the sibling's cause.
 let private failedAfterCancelFirst
+    (dropped: Cause<'error> -> unit)
     (first: Cause<'error>)
     (other: Exit<'other, 'error>)
     : Exit<'value, 'error> =
@@ -1505,13 +1506,16 @@ let private failedAfterCancelFirst
     | _, Exit.Success _
     | _, Exit.Failure Cause.Interrupt -> Exit.Failure first
     | Cause.Interrupt, Exit.Failure otherCause -> Exit.Failure otherCause
-    | _, Exit.Failure otherCause -> Exit.Failure(keepDefects first otherCause)
+    | _, Exit.Failure otherCause ->
+        dropped otherCause
+        Exit.Failure(keepDefects first otherCause)
 
 #if !FABLE_COMPILER
 /// The outcome of a fail-first zipPar whose first settled branch faulted with an exception: the other branch was
 /// cancelled and has settled with <paramref name="other" />. The exception keeps its channel, unless the other branch
 /// failed for a reason of its own; then the fault's <c>Cause.Die</c> wins and the sibling's defects are kept.
 let private faultedAfterCancelFirst
+    (dropped: Cause<'error> -> unit)
     (requestedCancellation: bool)
     (faulted: Task<Exit<'first, 'error>>)
     (other: Exit<'other, 'error>)
@@ -1533,11 +1537,13 @@ let private faultedAfterCancelFirst
                 | aggregate when aggregate.InnerExceptions.Count = 1 -> aggregate.InnerExceptions[0]
                 | aggregate -> aggregate :> exn
 
+            dropped otherCause
             Exit.Failure(keepDefects (Cause.Die error) otherCause)
 
 /// The asynchronous half of <c>zipParFirstExecution</c>: waits for the first branch to settle, cancels the other on
 /// failure, and returns the first failure. A branch that faults counts as a failure too.
 let private awaitBothFirst
+    (dropped: Cause<'error> -> unit)
     (cts: CancellationTokenSource)
     (leftRun: Execution<'left, 'error>)
     (rightRun: Execution<'right, 'error>)
@@ -1554,13 +1560,13 @@ let private awaitBothFirst
                     let requestedCancellation = cts.IsCancellationRequested
                     cts.Cancel()
                     let! rightExit = settleAfterCancel cts rightFiberTask
-                    return faultedAfterCancelFirst requestedCancellation leftFiberTask rightExit
+                    return faultedAfterCancelFirst dropped requestedCancellation leftFiberTask rightExit
                 else
                     match leftFiberTask.Result with
                     | Exit.Failure cause ->
                         cts.Cancel()
                         let! rightExit = settleAfterCancel cts rightFiberTask
-                        return failedAfterCancelFirst cause rightExit
+                        return failedAfterCancelFirst dropped cause rightExit
                     | Exit.Success leftValue ->
                         let! rightExit = rightFiberTask
 
@@ -1572,13 +1578,13 @@ let private awaitBothFirst
                 let requestedCancellation = cts.IsCancellationRequested
                 cts.Cancel()
                 let! leftExit = settleAfterCancel cts leftFiberTask
-                return faultedAfterCancelFirst requestedCancellation rightFiberTask leftExit
+                return faultedAfterCancelFirst dropped requestedCancellation rightFiberTask leftExit
             else
                 match rightFiberTask.Result with
                 | Exit.Failure cause ->
                     cts.Cancel()
                     let! leftExit = settleAfterCancel cts leftFiberTask
-                    return failedAfterCancelFirst cause leftExit
+                    return failedAfterCancelFirst dropped cause leftExit
                 | Exit.Success rightValue ->
                     let! leftExit = leftFiberTask
 
@@ -1591,6 +1597,7 @@ let private awaitBothFirst
 /// The right operation threw while starting, after the left one had started: cancels, awaits the left branch and
 /// faults. A sibling's defect is kept.
 let private rightStartFaultedFirst
+    (dropped: Cause<'error> -> unit)
     (cts: CancellationTokenSource)
     (leftRun: Execution<'left, 'error>)
     (error: exn)
@@ -1600,17 +1607,18 @@ let private rightStartFaultedFirst
     ValueTask<Exit<'left * 'right, 'error>>(
         task {
             let! leftExit = settleAfterCancel cts (leftRun.AsTask())
-            return faultedAfterCancelFirst false (Task.FromException<Exit<'right, 'error>>(error)) leftExit
+            return faultedAfterCancelFirst dropped false (Task.FromException<Exit<'right, 'error>>(error)) leftExit
         })
 #endif
 
 /// Runs two operations concurrently under <paramref name="source" /> and returns the first failure, cancelling the
-/// other branch as soon as one fails. A sibling's typed failure is dropped; its defects are preserved. The caller
-/// owns <paramref name="source" />, as with <c>zipParExecution</c>.
+/// other branch as soon as one fails. A sibling's cause goes to <paramref name="dropped" /> when its typed failures are
+/// left out; its defects are preserved. The caller owns <paramref name="source" />, as with <c>zipParExecution</c>.
 let zipParFirstExecution
     (leftOp: CancellationToken -> Execution<'left, 'error>)
     (rightOp: CancellationToken -> Execution<'right, 'error>)
     (source: CancellationTokenSource)
+    (dropped: Cause<'error> -> unit)
     : Execution<'left * 'right, 'error> =
 #if FABLE_COMPILER
     async {
@@ -1622,11 +1630,11 @@ let zipParFirstExecution
         | Choice1Of2(Exit.Failure cause) ->
             source.Cancel()
             let! rightExit = awaitBranch right
-            return failedAfterCancelFirst cause rightExit
+            return failedAfterCancelFirst dropped cause rightExit
         | Choice2Of2(Exit.Failure cause) ->
             source.Cancel()
             let! leftExit = awaitBranch left
-            return failedAfterCancelFirst cause leftExit
+            return failedAfterCancelFirst dropped cause leftExit
         | Choice1Of2 leftExit ->
             let! rightExit = awaitBranch right
 
@@ -1655,19 +1663,19 @@ let zipParFirstExecution
         faultedExecution error
     | Ok leftRun ->
         match startOperation rightOp cts.Token with
-        | Error error -> rightStartFaultedFirst cts leftRun error
+        | Error error -> rightStartFaultedFirst dropped cts leftRun error
         | Ok rightRun when leftRun.IsCompletedSuccessfully && rightRun.IsCompletedSuccessfully ->
             // Both settled: the left exit counts as the first, as Task.WhenAny would report it.
             let exit =
                 match leftRun.Result, rightRun.Result with
                 | Exit.Failure cause, rightExit ->
                     cts.Cancel()
-                    failedAfterCancelFirst cause rightExit
+                    failedAfterCancelFirst dropped cause rightExit
                 | Exit.Success leftValue, Exit.Success rightValue -> Exit.Success(leftValue, rightValue)
                 | Exit.Success _, Exit.Failure cause -> Exit.Failure cause
 
             ValueTask<Exit<'left * 'right, 'error>>(exit)
-        | Ok rightRun -> awaitBothFirst cts leftRun rightRun
+        | Ok rightRun -> awaitBothFirst dropped cts leftRun rightRun
 #endif
 
 /// Runs two operations concurrently, waits for both regardless of failure (catching any exception either one

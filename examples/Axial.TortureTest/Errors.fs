@@ -99,8 +99,15 @@ let run (round: Round) : Flow<unit, Never, Check list> =
             |> Flow.fold Value Failed
             |> Flow.foldCauseFlow Flow.ok (fun cause -> Flow.ok (if Cause.isInterrupted cause then Interrupted else Died))
 
-        let! folded = kinds |> List.map fold |> Flow.sequencePar
-        let foldedAsExpected = List.forall2 (fun kind outcome -> outcome = expected kind) kinds folded
+        // result keeps the typed failure as a value; defects and interruption still end the flow.
+        let result kind : Flow<unit, Never, Outcome> =
+            produce kind
+            |> Flow.result
+            |> Flow.map (function Ok value -> Value value | Error failure -> Failed failure)
+            |> Flow.foldCauseFlow Flow.ok (fun cause -> Flow.ok (if Cause.isInterrupted cause then Interrupted else Died))
+
+        let! folded = (kinds |> List.map fold) @ (kinds |> List.map result) |> Flow.sequencePar
+        let foldedAsExpected = List.forall2 (fun kind outcome -> outcome = expected kind) (kinds @ kinds) folded
 
         // Causes combine without losing any failure, and Exit converts faithfully.
         let causes = exits |> List.choose (function Exit.Failure cause -> Some cause | Exit.Success _ -> None)

@@ -78,7 +78,7 @@ module MicrosoftLogging =
 /// <summary>Fiber-lifecycle logging through Microsoft.Extensions.Logging.</summary>
 [<RequireQualifiedAccess>]
 module FiberLogging =
-    /// <summary>Logs fiber defects as errors and unobserved defects as critical entries.</summary>
+    /// <summary>Logs fiber defects as errors, unobserved defects as critical entries, and typed failures left out as warnings.</summary>
     let observer (logger: ILogger) : FiberObserver =
         if isNull logger then nullArg (nameof logger)
 
@@ -96,7 +96,11 @@ module FiberLogging =
                         | Some fiber ->
                             logger.LogCritical(defect, "Unobserved fiber defect (fiber {FiberId})", fiber.Id.Value)
                         | None ->
-                            logger.LogCritical(defect, "Unobserved defect from a discarded race/timeout loser")) }
+                            logger.LogCritical(defect, "Unobserved defect from a discarded race/timeout loser"))
+            OnDroppedFailure =
+                fun failure ->
+                    ScopedLogging.withScope logger (fun () ->
+                        logger.LogWarning(failure, "A parallel branch failed as well, and only the first failure was handled")) }
 
     /// <summary>Installs fiber defect logging at the root application edge.</summary>
     let observe (logger: ILogger) (application: Flow<'env, 'error, 'value>) : Flow<'env, 'error, 'value> =

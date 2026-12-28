@@ -136,6 +136,7 @@ The hooks:
 - `OnStart`: a fiber was forked; receives the child's `FiberMetadata`.
 - `OnEnd`: a fiber settled; `FiberMetadata.Status` distinguishes `Succeeded`/`Failed`/`Interrupted`, and the defect exception (if the fiber died of one) is passed alongside. This fires for *every* fiber, observed or not, so use it for metrics.
 - `OnUnobservedDefect`: a defect became **unobservable**: a forked fiber died and nobody ever consumed its outcome, or a `Flow.race` / timeout loser's task escaped with an exception instead of settling with an exit (those never had a handle at all, so their metadata is `None`). A defect a race or timeout loser *settles* with, its cleanup's included, is not reported here: it becomes part of the race's or timeout's own failure.
+- `OnDroppedFailure`: parallel branches failed at the same moment, and a handler such as `Flow.recover`, or `and!`, went on with the first typed failure. Called once for each of the others; the exception's `Value` holds it.
 
 All hooks default to no-ops, receive diagnostic data only, and cannot alter any fiber's outcome; exceptions they throw are swallowed.
 

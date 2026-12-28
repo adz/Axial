@@ -186,6 +186,26 @@ module Flow =
         for defect in Cause.defects cause do
             FiberObserver.notifyUnobservedDefect observer None defect
 
+    let private reportDroppedFailures (failures: 'error list) : unit =
+        if not failures.IsEmpty then
+            let observer = RuntimeState.current().Observer
+            for failure in failures do
+                FiberObserver.notifyDroppedFailure observer failure
+
+    let private reportDropped (cause: Cause<'error>) : unit = reportDroppedFailures (Cause.failures cause)
+
+    /// What a handler of typed failures acts on. It gets the first of several, and the observer hears of the others.
+    let private takeFailure (cause: Cause<'error>) : Cause<'error> =
+        match Cause.untraced cause with
+        | Cause.Both _
+        | Cause.Then _ as compound ->
+            match Cause.forHandler compound with
+            | Cause.Fail _ as first ->
+                reportDroppedFailures (Cause.failures compound |> List.tail)
+                first
+            | unhandled -> unhandled
+        | single -> single
+
     let private runEffect
         (environment: 'env)
         (cancellationToken: CancellationToken)
@@ -1553,7 +1573,7 @@ module Flow =
                 |> Execution.fold
                     (Platform.Break >> Execution.ofValue)
                     (fun cause ->
-                        match Cause.forHandler cause with
+                        match takeFailure cause with
                         | Cause.Fail error ->
                             let context = scheduleContext time runState attempt loopStarted executionStarted
 
@@ -2411,7 +2431,8 @@ module Flow =
     /// <remarks>
     /// <para>Like <c>zipPar</c>, both flows run concurrently and a failure interrupts the other branch, which is
     /// awaited before <c>zipParFirst</c> returns. Unlike <c>zipPar</c>, simultaneous failures are not merged: the
-    /// first failure wins and the sibling's typed failure is discarded, while its defects are preserved.</para>
+    /// first failure wins, and a typed failure of the sibling goes to the observer's <c>OnDroppedFailure</c>. Its defects
+    /// are preserved.</para>
     /// <para>Scopes and resources behave as in <c>zipPar</c>: on success the two branches' scoped resources move to
     /// the caller's scope, and on failure both branches' scoped resources are released before it returns.</para>
     /// </remarks>
@@ -2429,7 +2450,7 @@ module Flow =
         (right: Flow<'env, 'error, 'right>)
         : Flow<'env, 'error, 'left * 'right> =
         parallelBranch (fun source environment ->
-            Platform.zipParFirstExecution (invoke left environment) (invoke right environment) source)
+            Platform.zipParFirstExecution (invoke left environment) (invoke right environment) source reportDropped)
 
     /// <summary>Runs all flows concurrently and returns their values in input order.</summary>
     /// <remarks>An empty input succeeds immediately. Branches start inline, like async methods passed to <c>Task.WhenAll</c>; use <c>Flow.runOn RunOn.ThreadPool</c> for synchronous CPU-heavy branches. If any flow fails, remaining flows are interrupted through the same structured parallel composition as <c>zipPar</c>. Scoped resources follow <c>zipPar</c> too: when every flow succeeds they move to the caller's scope; when any fails, all of them are released before <c>sequencePar</c> returns.</remarks>
@@ -3114,7 +3135,7 @@ module Flow =
             |> Execution.fold
                 Execution.ofValue
                 (fun cause ->
-                    match Cause.forHandler cause with
+                    match takeFailure cause with
                     | Cause.Fail error -> invoke (fallback error) environment cancellationToken
                     | _ -> Execution.ofCause cause))
 
@@ -3202,7 +3223,7 @@ module Flow =
             |> Execution.fold
                 Execution.ofValue
                 (fun cause ->
-                    match Cause.forHandler cause with
+                    match takeFailure cause with
                     | Cause.Fail error ->
                         try invoke (handler error) environment cancellationToken
                         with thrown -> Execution.ofCause (ForeignCancellation.causeOf cancellationToken thrown)
@@ -3249,7 +3270,7 @@ module Flow =
             |> Execution.fold
                 (fun value -> invoke (onSuccess value) environment cancellationToken)
                 (fun cause ->
-                    match Cause.forHandler cause with
+                    match takeFailure cause with
                     | Cause.Fail error ->
                         try invoke (onError error) environment cancellationToken
                         with thrown -> Execution.ofCause (ForeignCancellation.causeOf cancellationToken thrown)
@@ -3260,7 +3281,7 @@ module Flow =
                 match exit with
                 | Exit.Success value -> FlowStep.Next(onSuccess value)
                 | Exit.Failure cause ->
-                    match Cause.forHandler cause with
+                    match takeFailure cause with
                     | Cause.Fail error ->
                         try FlowStep.Next(onError error)
                         with thrown -> FlowStep.Failed(ForeignCancellation.causeOf cancellationToken thrown)
@@ -3301,11 +3322,31 @@ module Flow =
             |> Execution.fold
                 (fun value -> Execution.ofValue (onSuccess value))
                 (fun cause ->
-                    match Cause.forHandler cause with
+                    match takeFailure cause with
                     | Cause.Fail error ->
                         try Execution.ofValue (onError error)
                         with thrown -> Execution.ofCause (ForeignCancellation.causeOf cancellationToken thrown)
                     | _ -> Execution.ofCause (retypeUnrecovered cause)))
+
+    /// <summary>Turns a typed failure into a value, so the flow no longer fails with it.</summary>
+    /// <remarks>
+    /// Defects and interruption pass through; <c>exit</c> turns those into a value too. <c>fromResult</c> goes the other
+    /// way. Parallel steps stop each other at the first typed failure, so use this on each step to learn of every one.
+    /// </remarks>
+    /// <param name="source">The source flow.</param>
+    /// <returns>A flow that succeeds with <c>Ok</c> and the value, or with <c>Error</c> and the typed failure.</returns>
+    /// <example>
+    /// <code>
+    /// let both (left: Flow&lt;'env, string, int&gt;) (right: Flow&lt;'env, string, int&gt;) =
+    ///     flow {
+    ///         let! first = Flow.result left
+    ///         and! second = Flow.result right
+    ///         return first, second
+    ///     }
+    /// </code>
+    /// </example>
+    let result (source: Flow<'env, 'error, 'value>) : Flow<'env, 'nextError, Result<'value, 'error>> =
+        fold Ok Error source
 
     /// <summary>Falls back to another flow when the source flow fails.</summary>
     /// <param name="fallback">The flow to run if the source flow fails.</param>
