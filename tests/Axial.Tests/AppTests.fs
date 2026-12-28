@@ -103,6 +103,32 @@ module AppTests =
         test <@ task.IsCompleted @>
         test <@ released.IsSet @>
 
+    // The caller cancels at a slightly different moment each round, from before startWith listens for it to after the
+    // services are published. The app must stop, or its handle must reach the caller.
+    [<Fact>]
+    let ``startWith never leaves an app running that the caller cannot stop`` () =
+        let left = ResizeArray<int>()
+
+        for round in 1..3000 do
+            use source = new CancellationTokenSource()
+            use released = new ManualResetEventSlim()
+
+            let build : Flow<unit, string, unit> =
+                flow {
+                    do! Flow.scopeFinalizer (Flow.delay (fun () -> released.Set(); Flow.succeed ()))
+                    Thread.SpinWait(round % 300)
+                    source.Cancel()
+                }
+
+            let task = Async.StartAsTask(App.startWith () build, cancellationToken = source.Token)
+            let handed = try (match task.GetAwaiter().GetResult() with Ok(running, ()) -> Some running | Error _ -> None) with :? OperationCanceledException -> None
+            handed |> Option.iter (fun running -> running.StopAndWait(TimeSpan.FromSeconds 5.) |> ignore)
+            if not (released.Wait(TimeSpan.FromMilliseconds 200.)) then left.Add round
+
+            if left.Count >= 5 then failwith $"Apps left running in rounds {List.ofSeq left}"
+
+        test <@ left.Count = 0 @>
+
     [<Fact>]
     let ``startWith cancellation before publication still stops the app and cancels the caller`` () =
         use source = new CancellationTokenSource()

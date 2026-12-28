@@ -193,19 +193,21 @@ module App =
                 Flow.bind (fun services ->
                     published.TrySetResult(Exit.Success services) |> ignore
                     Flow.never) build
-            let running = start environment application
-            Async.StartWithContinuations(
-                running.Completion,
-                (fun exit ->
-                    match exit with
-                    | Exit.Failure cause -> published.TrySetResult(Exit.Failure cause) |> ignore
-                    | Exit.Success () ->
-                        published.TrySetException(InvalidOperationException("Application completed before publishing services")) |> ignore),
-                (fun error -> published.TrySetException(error) |> ignore),
-                (fun _ -> published.TrySetCanceled() |> ignore))
             let! callerToken = Async.CancellationToken
-            let! outcome =
+            // The app starts inside the step that also listens for the caller's cancellation. A cancellation between the
+            // two would otherwise end this async and leave the app running with nobody to stop it.
+            let! running, outcome =
                 Async.FromContinuations(fun (success, failure, cancelled) ->
+                    let running = start environment application
+                    Async.StartWithContinuations(
+                        running.Completion,
+                        (fun exit ->
+                            match exit with
+                            | Exit.Failure cause -> published.TrySetResult(Exit.Failure cause) |> ignore
+                            | Exit.Success () ->
+                                published.TrySetException(InvalidOperationException("Application completed before publishing services")) |> ignore),
+                        (fun error -> published.TrySetException(error) |> ignore),
+                        (fun _ -> published.TrySetCanceled() |> ignore))
                     let mutable registration = Unchecked.defaultof<CancellationTokenRegistration>
                     let mutable completed = 0
                     let tryComplete () =
@@ -223,6 +225,16 @@ module App =
                         action ()
                     let finishOnce action =
                         if tryComplete () then finish action
+                    let stopThenCancel () =
+                        Async.StartWithContinuations(
+                            running.Stop(),
+                            (fun _ -> cancelled (OperationCanceledException("startWith was cancelled", callerToken))),
+                            failure,
+                            cancelled,
+                            cancellationToken = Platform.Cancellation.never)
+                    // Nobody listens after `finish`, so a cancellation that came just before it is noticed here.
+                    let deliver exit =
+                        if callerToken.IsCancellationRequested then stopThenCancel () else success (running, exit)
                     registration <- callerToken.Register(Action(fun () ->
                         // Claim before stopping so a publication racing this cancellation cannot deliver
                         // success after the caller asked to cancel. Stop always runs: if the caller
@@ -236,7 +248,7 @@ module App =
                             cancellationToken = Platform.Cancellation.never)))
                     Async.StartWithContinuations(
                         async { return! published.Task |> Async.AwaitTask },
-                        (fun exit -> if not callerToken.IsCancellationRequested then finishOnce (fun () -> success exit)),
+                        (fun exit -> if not callerToken.IsCancellationRequested then finishOnce (fun () -> deliver exit)),
                         (fun error -> if not callerToken.IsCancellationRequested then finishOnce (fun () -> failure error)),
                         (fun error -> if not callerToken.IsCancellationRequested then finishOnce (fun () -> cancelled error)),
                         cancellationToken = Platform.Cancellation.never))

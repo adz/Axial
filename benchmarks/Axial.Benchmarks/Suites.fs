@@ -395,6 +395,18 @@ type ParallelCompositionBenchmarks() =
             return total.Value
         }
 
+    let andBangs: Flow<unit, string, int> =
+        flow {
+            let total = ref 0
+
+            for value in 1..1_000 do
+                let! left = Flow.succeed value
+                and! right = Flow.succeed 1
+                total.Value <- total.Value + left + right
+
+            return total.Value
+        }
+
     let sequencePars: Flow<unit, string, int> =
         flow {
             let total = ref 0
@@ -424,6 +436,10 @@ type ParallelCompositionBenchmarks() =
     [<Benchmark(Description = "zipPar x1000")>]
     member _.ZipPar() =
         zipPars.RunSynchronously(()) |> Shared.consumeExit
+
+    [<Benchmark(Description = "and! x1000")>]
+    member _.AndBang() =
+        andBangs.RunSynchronously(()) |> Shared.consumeExit
 
     [<Benchmark(Description = "sequencePar 10 flows x100")>]
     member _.SequencePar() =
