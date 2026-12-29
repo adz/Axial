@@ -87,3 +87,25 @@ type CrashTests() =
                 previous <- int (List.last records)
                 records |> List.pairwise |> List.iter (fun (a, b) -> Assert.Equal(int a + 1, int b)))
             Assert.NotEmpty(replay path))
+
+    [<Fact>]
+    member _.``a lock keeps other processes out and is free once its holder is killed``() =
+        if not supported then () // Process-tree kill semantics are tested on Unix hosts only.
+        else withTemp (fun path ->
+            let env = { new IHasFileSystem with member _.FileSystem = FileSystem.live }
+            let take patience = Flow.succeed "mine" |> Files.exclusively patience path id |> Flow.run env
+            let start = ProcessStartInfo("dotnet")
+            for argument in [ probeDll (); "lock"; path ] do start.ArgumentList.Add argument
+            start.UseShellExecute <- false
+            start.RedirectStandardOutput <- true
+            use child = Process.Start start
+            try
+                let ready = child.StandardOutput.ReadLineAsync()
+                Assert.True(ready.Wait(10000), "Probe never reported ready")
+                Assert.Equal("ready", ready.Result)
+                Assert.Equal(Exit.Failure(Cause.Fail(FileLockError.TimedOut(path, TimeSpan.Zero))), take TimeSpan.Zero)
+            finally
+                child.Kill(entireProcessTree = true)
+                Assert.True(child.WaitForExit(5000), "Probe failed to exit after kill")
+            Assert.True(File.Exists path)
+            Assert.Equal(Exit.Success "mine", take (TimeSpan.FromSeconds 10.)))

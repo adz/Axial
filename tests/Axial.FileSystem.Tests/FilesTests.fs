@@ -381,3 +381,48 @@ type FilesTests() =
                 Assert.Equal("new", File.ReadAllText real)
                 Assert.Equal(mode, File.GetUnixFileMode real)
             finally Directory.Delete(root, true)
+
+    [<Fact>]
+    member _.``findAbove returns the nearest folder that contains the name, as a file or as a folder``() =
+        let root = Directory.CreateTempSubdirectory("axial-above-").FullName
+        try
+            let env = { new IHasFileSystem with member _.FileSystem = FileSystem.live }
+            let nearest name start = start |> Files.findAbove name |> Flow.run env
+            let project = Path.Combine(root, "project")
+            let inner = Path.Combine(project, "inner")
+            let deep = Path.Combine(inner, "source", "deep")
+            Directory.CreateDirectory deep |> ignore
+            Directory.CreateDirectory(Path.Combine(project, ".marker")) |> ignore
+            Assert.Equal(Exit.Success(Some project), nearest ".marker" deep)
+            // The marker is a file here, and nearer.
+            File.WriteAllText(Path.Combine(inner, ".marker"), "")
+            Assert.Equal(Exit.Success(Some inner), nearest ".marker" deep)
+            Assert.Equal(Exit.Success(Some inner), nearest ".marker" (inner + string Path.DirectorySeparatorChar))
+            Assert.Equal(Exit.Success(Some project), nearest ".marker" project)
+            // Relative parts are resolved, and a start that does not exist still has parents.
+            Assert.Equal(Exit.Success(Some inner), nearest ".marker" (Path.Combine(deep, "..", "missing")))
+            Assert.Equal(Exit.Success None, nearest ("missing-" + Guid.NewGuid().ToString("N")) deep)
+        finally Directory.Delete(root, true)
+
+    [<Fact>]
+    member _.``findAbove looks in the root too and works without a disk``() =
+        let disk = TestFileSystem([ "/marker", ""; "/work/project/file", "" ])
+        let env = { new IHasFileSystem with member _.FileSystem = disk }
+        let root = Path.GetFullPath "/"
+        Assert.Equal(Exit.Success(Some root), Files.findAbove "marker" "/work/project" |> Flow.run env)
+        Assert.Equal(Exit.Success(Some root), Files.findAbove "marker" "/" |> Flow.run env)
+        Assert.Equal(Exit.Success None, Files.findAbove "other" "/work/project" |> Flow.run env)
+
+    [<Theory>]
+    [<InlineData("")>]
+    [<InlineData(".")>]
+    [<InlineData("..")>]
+    [<InlineData("a/b")>]
+    [<InlineData("a\\b")>]
+    [<InlineData("c:")>]
+    [<InlineData(null)>]
+    member _.``findAbove rejects anything but one name``(name: string) =
+        let env = { new IHasFileSystem with member _.FileSystem = FileSystem.test () }
+        match Files.findAbove name "/work" |> Flow.run env with
+        | Exit.Failure(Cause.Fail(FileSystemError.InvalidPath _)) -> ()
+        | other -> failwithf "Expected InvalidPath, got %A" other

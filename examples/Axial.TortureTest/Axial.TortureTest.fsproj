@@ -27,11 +27,13 @@
     <Compile Include="Interop.fs" />
     <Compile Include="Processes.fs" />
     <Compile Include="Laws.fs" />
+    <Compile Include="FileLocks.fs" />
     <Compile Include="Scenarios.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Axial\Axial.fsproj" />
+    <ProjectReference Include="..\..\src\Axial.FileSystem\Axial.FileSystem.fsproj" />
     <ProjectReference Include="..\..\src\Axial.Process\Axial.Process.fsproj" />
   </ItemGroup>
 </Project>
