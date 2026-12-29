@@ -21,6 +21,10 @@ let all : Scenario list =
       Streams.scenario
       Interop.scenario
       Processes.scenario
-      Laws.scenario ]
+      Laws.scenario
+#if !FABLE_COMPILER
+      FileLocks.scenario
+#endif
+    ]
 
 let tryFind (name: string) : Scenario option = all |> List.tryFind (fun scenario -> scenario.Name = name)

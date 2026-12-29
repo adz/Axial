@@ -458,9 +458,42 @@ module FileSystemError =
     let describe (error: FileSystemError) = error.ToString()
 
 #if !FABLE_COMPILER
+/// The exception of an open that FileShare forbids. FileSystemError.fromException turns it into Io, like any other
+/// IOException, so whoever waits for a file looks at the exception itself.
+module internal SharingViolation =
+    // .NET gives the Win32 error as an HRESULT on Windows, and on Unix the plain errno of flock: EWOULDBLOCK, whose
+    // number differs between Linux and the BSD family that macOS belongs to.
+    let private code =
+        let isOn platform = System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform platform
+        if isOn System.Runtime.InteropServices.OSPlatform.Windows then 0x80070020
+        elif isOn System.Runtime.InteropServices.OSPlatform.OSX
+             || isOn (System.Runtime.InteropServices.OSPlatform.Create "FREEBSD") then 35
+        else 11
+
+    let isCauseOf (error: IOException) = error.HResult = code
+
+    let create (path: string) =
+        IOException((System.String.Format(Globalization.CultureInfo.InvariantCulture, "The file is open elsewhere: {0}", path)), code)
+
+/// IFileSystem opens files as FileStream, which needs a real file. An empty one, deleted on closing, stands in here.
+[<Sealed>]
+type private ExclusiveTestStream(onClosed: unit -> unit) =
+    inherit FileStream(
+        Path.Combine(Path.GetTempPath(), Path.GetRandomFileName()),
+        FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose)
+    // Closing twice must not release a holder that came in between.
+    let mutable closed = false
+    override _.Dispose(disposing) =
+        base.Dispose disposing
+        if not closed then
+            closed <- true
+            onClosed ()
+
 /// <summary>An in-memory file-system test double for the common read/write/enumerate surface.</summary>
 /// <remarks>Stream-returning, timestamp, symbolic-link, attribute, and logical-drive members throw
-/// <see cref="T:System.NotSupportedException" />.</remarks>
+/// <see cref="T:System.NotSupportedException" />. The exception is <c>OpenFile</c> with <c>FileMode.OpenOrCreate</c> and
+/// <c>FileShare.None</c> on a missing or empty file: it keeps out every other such open until the stream closes, so that
+/// <c>Files.exclusively</c> can be tested. What is written to that stream is not kept.</remarks>
 /// <param name="readAllTextAsync">Overrides only ReadAllTextAsync, for tests that need to control that read (for example, hold it open).</param>
 type TestFileSystem(?initial: seq<string * string>, ?readAllTextAsync: string -> Flow<unit, FileSystemError, string>, ?watchFailure: exn) =
     let files = System.Collections.Generic.Dictionary<string, byte array>(StringComparer.OrdinalIgnoreCase)
@@ -469,6 +502,7 @@ type TestFileSystem(?initial: seq<string * string>, ?readAllTextAsync: string ->
     let mutable temporaryDirectories = 0
     let watchers = System.Collections.Generic.Dictionary<int, string * bool * (FileSystemChange -> unit) * (exn -> unit)>()
     let mutable nextWatcher = 0
+    let openedAlone = System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase)
     do
         for path, contents in defaultArg initial Seq.empty do
             files[Path.GetFullPath path] <- Encoding.UTF8.GetBytes contents
@@ -608,7 +642,20 @@ type TestFileSystem(?initial: seq<string * string>, ?readAllTextAsync: string ->
         member _.ResolveSymbolicLinkTarget(_, _) = notSupported "ResolveSymbolicLinkTarget"
         member _.OpenFile(_, _) = notSupported "OpenFile"
         member _.OpenFile(_, _, _) = notSupported "OpenFile"
-        member _.OpenFile(_, _, _, _) = notSupported "OpenFile"
+        member _.OpenFile(path, mode, _, share) =
+            if mode <> FileMode.OpenOrCreate || share <> FileShare.None then notSupported "OpenFile with this mode and sharing"
+            let full = normalize path
+            lock openedAlone (fun () ->
+                match files.TryGetValue full with
+                | true, contents when contents.Length > 0 -> notSupported "OpenFile on a file with contents"
+                | true, _ -> ()
+                | false, _ -> write full Array.empty
+                if not (openedAlone.Add full) then raise (SharingViolation.create path)
+                try new ExclusiveTestStream(fun () -> lock openedAlone (fun () -> openedAlone.Remove full |> ignore)) :> FileStream
+                with error ->
+                    openedAlone.Remove full |> ignore
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw()
+                    Unchecked.defaultof<_>)
         member _.OpenRead(_) = notSupported "OpenRead"
         member _.OpenText(_) = notSupported "OpenText"
         member _.OpenWrite(_) = notSupported "OpenWrite"
@@ -1608,6 +1655,20 @@ type private PrefixedStream(prefix: byte array, length: int, rest: Stream) =
         if disposing then rest.Dispose()
         base.Dispose(disposing)
 
+/// <summary>Describes why <c>Files.exclusively</c> did not get its lock.</summary>
+[<RequireQualifiedAccess>]
+type FileLockError =
+    /// <summary>Another holder still had the lock when the patience had passed.</summary>
+    | TimedOut of path: string * patience: TimeSpan
+
+    /// <summary>The lock file or its folder could not be created or opened.</summary>
+    | FileSystem of FileSystemError
+
+    override this.ToString() =
+        match this with
+        | TimedOut(path, patience) -> (System.String.Format(Globalization.CultureInfo.InvariantCulture, "Lock {0} was still held elsewhere after {1}", path, patience))
+        | FileSystem error -> error.ToString()
+
 [<RequireQualifiedAccess>]
 module Files =
     let private sniffLength = 8192
@@ -1647,6 +1708,110 @@ module Files =
                     do! blocking (Some path) (fun () -> if fs.DirectoryExists path then fs.DeleteDirectory(path, true))
                 }
                 |> Flow.orDie)
+
+    /// <summary>Finds the nearest folder that contains a file or folder with a name, from a starting folder upwards.</summary>
+    /// <remarks>The starting folder comes first, then each parent up to the root. A folder that the user cannot read counts
+    /// as one without the name.</remarks>
+    /// <param name="name">One file or folder name. A name that is empty, <c>.</c> or <c>..</c>, or that contains a slash,
+    /// a backslash or a colon, fails with <c>FileSystemError.InvalidPath</c>.</param>
+    /// <param name="start">The folder to start in. A relative path starts from the current directory.</param>
+    /// <returns>The full path of the folder that contains the name, or <c>None</c>.</returns>
+    /// <example>
+    /// <code>
+    /// let repositoryRoot (start: string) = start |&gt; Files.findAbove ".git"
+    /// </code>
+    /// </example>
+    let findAbove (name: string) (start: string) : Flow<'env, FileSystemError, string option> when 'env :> IHasFileSystem =
+        flow {
+            let! fs = FileSystem.service
+            if String.IsNullOrEmpty name || name = "." || name = ".." || name.IndexOfAny [| '/'; '\\'; ':' |] >= 0 then
+                return! Flow.fail (FileSystemError.InvalidPath(Option.ofObj name, "Expected the name of one file or folder, not a path"))
+            return!
+                Flow.attemptBlocking (fun token ->
+                    let rec search folder =
+                        token.ThrowIfCancellationRequested()
+                        let candidate = fs.Combine [| folder; name |]
+                        if fs.FileExists candidate || fs.DirectoryExists candidate then Some folder
+                        else fs.GetDirectoryName folder |> Option.bind search
+                    let full = fs.GetFullPath start
+                    // The parent of "/a/" is "/a". A root has no parent and keeps its separator.
+                    let withoutSeparator =
+                        if fs.EndsInDirectorySeparator full then fs.GetDirectoryName full |> Option.defaultValue full else full
+                    search withoutSeparator)
+                |> Flow.mapError (FileSystemError.fromException (Some start))
+        }
+
+    let private lockRetryInterval = TimeSpan.FromMilliseconds 20.
+
+    let private tryOpenAlone (fs: IFileSystem) (path: string) : FileStream option =
+        let openAlone () = fs.OpenFile(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)
+        let createFolder () = fs.GetDirectoryName(fs.GetFullPath path) |> Option.iter fs.CreateDirectory
+        try
+            try Some(openAlone ())
+            with
+            | :? DirectoryNotFoundException
+            // .NET reports the file as missing when another holder creates the folder just after the failed open.
+            | :? FileNotFoundException ->
+                createFolder ()
+                Some(openAlone ())
+        with :? IOException as error when SharingViolation.isCauseOf error -> None
+
+    /// <summary>Runs a flow while holding an exclusive lock on a file, which keeps out other fibers and other processes.</summary>
+    /// <remarks>
+    /// <para>While another holder has the lock, it is tried again every 20 milliseconds of the runtime clock until the
+    /// patience has passed. Waiters are not served in order. The lock file and its folder are created when missing.</para>
+    /// <para>The lock is released after success, typed failure, defect and interruption, and by the operating system when the
+    /// process dies. The work runs in a scope of its own, so what it acquires or forks there is closed before the lock is
+    /// released. The lock file stays: deleting it would let two holders in, one on the deleted file and one on its
+    /// successor.</para>
+    /// <para>The lock works between programs that take it in this way; on Unix it does not stop a program that ignores
+    /// locks. It is not reentrant: taking the same lock inside the work waits for itself. Some network file systems do not
+    /// support file locks, and there it keeps nobody out.</para>
+    /// </remarks>
+    /// <param name="patience">How long to wait for another holder. Zero or less tries once.</param>
+    /// <param name="path">The lock file. Use a file that holds nothing else.</param>
+    /// <param name="lockError">Turns a failure to get the lock into the error type of the work.</param>
+    /// <param name="work">The flow to run while holding the lock.</param>
+    /// <returns>The outcome of the work, or the mapped <c>FileLockError</c> when the work did not start.</returns>
+    /// <example>
+    /// <code>
+    /// type DeployError =
+    ///     | Busy of FileLockError
+    ///     | Disk of FileSystemError
+    ///
+    /// let deploy (release: string) =
+    ///     Files.writeAllTextAtomic "current.txt" release
+    ///     |&gt; Flow.mapError Disk
+    ///     |&gt; Files.exclusively (TimeSpan.FromSeconds 5.0) "deploy.lock" Busy
+    /// </code>
+    /// </example>
+    let exclusively
+        (patience: TimeSpan)
+        (path: string)
+        (lockError: FileLockError -> 'error)
+        (work: Flow<'env, 'error, 'value>)
+        : Flow<'env, 'error, 'value>
+        when 'env :> IHasFileSystem =
+        flow {
+            let! fs = FileSystem.service
+            let! started = Clock.elapsed
+            let mutable held = false
+            let handle : FileStream option ref = ref None
+            // Registered before the first try: an interruption during a try cannot lose the handle that it opened.
+            do! Flow.scopeFinalizer (Flow.delay (fun () -> handle.Value |> Option.iter _.Dispose(); Flow.succeed ()))
+            while not held do
+                do!
+                    Flow.attemptBlocking (fun _ -> handle.Value <- tryOpenAlone fs path)
+                    |> Flow.mapError (FileSystemError.fromException (Some path) >> FileLockError.FileSystem >> lockError)
+                held <- handle.Value.IsSome
+                if not held then
+                    let! now = Clock.elapsed
+                    let left = max TimeSpan.Zero patience - (now - started)
+                    if left <= TimeSpan.Zero then return! Flow.fail (lockError (FileLockError.TimedOut(path, patience)))
+                    do! Flow.sleep (min lockRetryInterval left)
+            return! work
+        }
+        |> Flow.scoped
 
     /// <summary>Writes bytes to a sibling temporary file, flushes them to disk, then replaces the destination by rename.</summary>
     /// <remarks>A symbolic link stays a link: the file it names is replaced. On Unix the new file has the permissions of the old one. A process crash cannot leave a partial destination file. Surviving power loss on some file systems

@@ -1,7 +1,7 @@
 ---
 title: Files
 linkTitle: Files
-description: Streaming traversal, atomic writes, and the append log as first-use operations over IFileSystem.
+description: Streaming traversal, atomic writes, file locks, and the append log as first-use operations over IFileSystem.
 project: src/Axial.FileSystem/Axial.FileSystem.fsproj
 ---
 
@@ -27,6 +27,22 @@ directory after rename, which this API does not perform.
 
 A symbolic link stays a link: the file it names is replaced. On Unix the new file has the permissions of the old one.
 
+## Find a folder by what it contains
+
+`Files.findAbove name start` returns the nearest folder that contains a file or a folder with that name. It looks in
+`start` first, then in each parent. The result is the full path of the folder, or `None` when the root does not contain
+the name either.
+
+```fsharp
+open Axial
+open Axial.FileSystem
+
+let repositoryRoot (start: string) : Flow<IHasFileSystem, FileSystemError, string option> =
+    start |> Files.findAbove ".git"
+```
+
+A name with a slash, a backslash or a colon fails with `FileSystemError.InvalidPath`, as do an empty name, `.` and `..`.
+
 ## Temporary directories
 
 `Files.temporaryDirectory prefix` creates a directory of its own and deletes it, with everything in it, when the scope
@@ -47,6 +63,49 @@ let sizeOfReport : Flow<IHasFileSystem, FileSystemError, int64> =
 ```
 
 On Unix only the current user may open it. `FileSystem.test ()` keeps it in memory. A killed process leaves it behind.
+
+## Exclusive locks
+
+`Files.exclusively patience path lockError work` runs `work` while it holds a lock on the file `path`. It keeps out other
+fibers and other processes that take the same lock.
+
+```fsharp
+open System
+open Axial
+open Axial.FileSystem
+
+type DeployError =
+    | Busy of FileLockError
+    | Disk of FileSystemError
+
+let deploy (release: string) : Flow<IHasFileSystem, DeployError, unit> =
+    Files.writeAllTextAtomic "current.txt" release
+    |> Flow.mapError DeployError.Disk
+    |> Files.exclusively (TimeSpan.FromSeconds 5.0) "deploy.lock" DeployError.Busy
+```
+
+If another holder has the lock, it is tried again every 20 milliseconds until `patience` has passed. `TimeSpan.Zero`
+tries once. The wait uses the runtime clock, so a test clock drives it. Waiters are not served in order.
+
+`lockError` turns a `FileLockError` into the error type of the work:
+
+| Case | Meaning |
+| --- | --- |
+| `FileLockError.TimedOut(path, patience)` | Another holder still had the lock when `patience` had passed. |
+| `FileLockError.FileSystem error` | The lock file or its folder could not be created or opened. |
+
+The lock is released after success, typed failure, defect and interruption. The operating system releases it when the
+process dies. The work runs in its own scope: resources and fibers that it starts there are closed before the lock is
+released.
+
+Follow these rules for the lock file:
+
+- Use a file that holds nothing else. The file and its folder are created when missing.
+- Do not delete the file. After a deletion, a second holder can lock a new file while the first holds the old one.
+- Do not take the same lock inside the work. The inner attempt waits for the outer one and times out.
+- Put the file on a local disk. Some network file systems do not support file locks, and there the lock excludes nobody.
+
+`FileSystem.test ()` supports `Files.exclusively`. Its lock excludes the holders that use the same `TestFileSystem`.
 
 ## AppendLog
 

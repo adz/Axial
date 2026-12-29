@@ -1,7 +1,7 @@
 ---
 title: FileSystem
 linkTitle: FileSystem
-description: Files, directories, paths, streaming traversal, atomic writes, and the append log.
+description: Files, directories, paths, streaming traversal, atomic writes, file locks, and the append log.
 project: src/Axial.FileSystem/Axial.FileSystem.fsproj
 ---
 
@@ -24,7 +24,7 @@ and framed-log implementations use `System.IO` types that Fable cannot compile.
 ## Guides
 
 1. [Files and directories](/filesystem/filesystem.html): paths, reads, writes, directory operations, and typed `FileSystemError` values.
-2. [Streaming, atomic writes, and the append log](/filesystem/files.html): `Files.walk`, `Files.lines`, `Files.writeAtomic`, and `AppendLog`.
+2. [Streaming, atomic writes, file locks, and the append log](/filesystem/files.html): `Files.walk`, `Files.findAbove`, `Files.lines`, `Files.writeAtomic`, `Files.exclusively`, and `AppendLog`.
 
 ## Reference
 

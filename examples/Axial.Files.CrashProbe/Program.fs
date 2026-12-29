@@ -42,4 +42,18 @@ let main args =
         }
         run operation
         0
-    | _ -> invalidArg (nameof args) "Expected atomic|log <path>"
+    | [| "lock"; path |] ->
+        // Collects once the work only waits: a holder that waits for nothing must still keep its lock.
+        let collectAndReport _ =
+            for _ in 1 .. 3 do
+                GC.Collect()
+                GC.WaitForPendingFinalizers()
+            printfn "ready"
+        flow {
+            use _ = new System.Threading.Timer(collectAndReport, null, 200, System.Threading.Timeout.Infinite)
+            return! Flow.never
+        }
+        |> Files.exclusively TimeSpan.Zero path string
+        |> run
+        0
+    | _ -> invalidArg (nameof args) "Expected atomic|log|lock <path>"

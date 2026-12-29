@@ -76,7 +76,7 @@ The scenario runner:
 
 - On every build, the .NET test suite runs every scenario for 10 seeds and fails if any invariant is violated.
 - The same scenario files are compiled to JavaScript with Fable and run on Node at a fifth of their size, so the
-  JavaScript runtime keeps the same guarantees.
+  JavaScript runtime keeps the same guarantees. The file lock scenario needs .NET and is left out there.
 - A coverage test fails when a public member of the runtime and concurrency modules is not used by any scenario. A new
   API in those modules ships with a scenario that exercises it.
 
@@ -105,3 +105,4 @@ fibers that lost their scope after a long synchronous stretch.
 | [Streams](streams.html) | Every stream operator, against the List model or the property it promises. |
 | [Interop](interop.html) | Task, ValueTask, Async, and blocking calls, interrupted at random. |
 | [Laws](laws.html) | Random compositions of fork, race, zipPar, scopes, timeouts, and interruption, each checked against the concurrency laws. |
+| [File locks](file-locks.html) | Contenders for one lock file, interrupted while they wait for it or hold it. |
