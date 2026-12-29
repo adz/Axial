@@ -390,7 +390,9 @@ module WorkflowConcurrencyTests =
                     callbackEntered.TrySetResult() |> ignore
                     callbackRelease.Wait())
                 registered.TrySetResult() |> ignore
-                do! Task.Delay(Timeout.InfiniteTimeSpan, token)
+                // A delay on the same token can end first, and leaving this block then takes the callback back.
+                do! callbackEntered.Task
+                token.ThrowIfCancellationRequested()
             })
 
         let running =
@@ -404,12 +406,13 @@ module WorkflowConcurrencyTests =
             }
             |> Flow.startTask ()
 
-        requested.Task.WaitAsync(TimeSpan.FromSeconds 3.0).Wait()
-        callbackEntered.Task.WaitAsync(TimeSpan.FromSeconds 3.0).Wait()
+        // The callback blocks until it is released below, so these limits only end a hang, however busy the computer is.
+        requested.Task.WaitAsync(TimeSpan.FromSeconds 30.0).Wait()
+        callbackEntered.Task.WaitAsync(TimeSpan.FromSeconds 30.0).Wait()
         test <@ not callbackRelease.IsSet @>
         callbackRelease.Set()
         finish.TrySetResult() |> ignore
-        match running.WaitAsync(TimeSpan.FromSeconds 3.0).Result with
+        match running.WaitAsync(TimeSpan.FromSeconds 30.0).Result with
         | Exit.Success(Exit.Failure cause) -> test <@ Cause.isInterrupted cause @>
         | other -> failwithf "Expected interrupted fiber, got %A" other
 
