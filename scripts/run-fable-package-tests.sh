@@ -13,6 +13,10 @@ work_dir="$root_dir/artifacts/fable-package-tests"
 version=$(sed -n 's:.*<AxialPackageVersion>\(.*\)</AxialPackageVersion>.*:\1:p' "$test_dir/Axial.Fable.PackageTests.fsproj")
 projects=(Axial Axial.Console Axial.FileSystem Axial.Process Axial.Configuration Axial.Hosting.Node Axial.Hosting.Browser Axial.Telemetry.JavaScript)
 
+# On a clean checkout the policy tool is not there yet, and each target framework that a pack builds at the same time
+# would build it, into the same files.
+bash "$root_dir/scripts/ensure-guardrails-built.sh" Release
+
 # The packages folder keeps third-party packages between runs; Axial packages are always the ones packed below.
 rm -rf "$work_dir/feed" "$work_dir/out" "$work_dir"/packages/axial*
 
