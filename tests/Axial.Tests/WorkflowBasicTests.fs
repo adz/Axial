@@ -438,3 +438,38 @@ module WorkflowBasicTests =
     let ``provide runs a flow with a fixed environment whatever the caller's`` () =
         let provided : Flow<string, string, int> = Flow.env<int, string> |> Flow.provide 5
         test <@ Flow.runSync "outer" provided = Exit.Success 5 @>
+
+    [<Theory>]
+    [<InlineData(true)>]
+    [<InlineData(false)>]
+    let ``what a value-task factory sets in its own async context stays there`` endsAtOnce =
+        let ambient = AsyncLocal<string>()
+        ambient.Value <- "outside"
+
+        let work =
+            flow {
+                do!
+                    Flow.fromValueTask (fun _ ->
+                        ambient.Value <- "inside"
+                        if endsAtOnce then ValueTask<unit>(()) else ValueTask<unit>(task { do! Task.Yield() }))
+
+                return ambient.Value
+            }
+
+        test <@ Flow.run () work = Exit.Success "outside" @>
+
+    [<Fact>]
+    let ``what a flow with clean-up sets in its own async context stays there`` () =
+        let ambient = AsyncLocal<string>()
+        ambient.Value <- "outside"
+
+        let work =
+            flow {
+                do!
+                    Flow.sync (fun () -> ambient.Value <- "work")
+                    |> Flow.ensuring (Flow.sync (fun () -> ambient.Value <- "clean-up"))
+
+                return ambient.Value
+            }
+
+        test <@ Flow.run () work = Exit.Success "outside" @>

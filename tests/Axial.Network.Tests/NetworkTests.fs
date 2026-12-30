@@ -423,6 +423,30 @@ module NetworkTests =
         |> run env
         |> expect (Exit.Success(Some "one"B, Some "two"B, [ "three"B ], None, true, true))
 
+    [<Theory; InlineData "local"; InlineData "tcp">]
+    let ``a long transfer arrives in large pieces`` kind =
+        let env, place = setting kind
+        let length = 2_000_000
+
+        flow {
+            let! listener = Network.listen place
+            let! client = Network.connect listener.Endpoint
+            let! server = Network.accept listener
+            let! _ = client |> Network.send (Array.replicate length 7uy) |> Flow.fork
+            let mutable received = 0
+            let mutable largest = 0
+
+            while received < length do
+                let! piece = Network.receive server
+                let size = piece |> Option.map Array.length |> Option.defaultValue length
+                received <- received + size
+                largest <- max largest size
+
+            return received, largest > 32_768
+        }
+        |> run env
+        |> expect (Exit.Success(length, true))
+
     [<Theory; InlineData "local"; InlineData "tcp"; InlineData "test">]
     let ``a stream of chunks has every byte, and one of lines fails on a cut-off line`` kind =
         let env, place = setting kind

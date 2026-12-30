@@ -8,6 +8,7 @@ open System.IO.Pipes
 open System.IO.Ports
 open System.Net
 open System.Net.Sockets
+open System.Runtime.ExceptionServices
 open System.Text
 open System.Threading
 open System.Threading.Tasks
@@ -100,35 +101,59 @@ type NetworkError =
 /// Bytes that arrived and were not asked for yet. What is added stays until it is taken, so an interrupted read loses
 /// nothing.
 type internal Inbox() =
+    /// What a quiet connection keeps, and the most that is kept once everything has been taken.
+    static let smallest, largest = 4096, 65536
     let mutable bytes = Array.zeroCreate<byte> 0
     let mutable first = 0
     let mutable count = 0
+    /// Twice as much after each read that filled the room, so that a long transfer does not come in small pieces.
+    let mutable wanted = smallest
+
+    let makeRoom length =
+        if first + count + length > bytes.Length then
+            let target =
+                if count + length <= bytes.Length && count <= bytes.Length / 2 then
+                    bytes
+                else
+                    Array.zeroCreate (max smallest (max (count + length) (2 * bytes.Length)))
+
+            Array.blit bytes first target 0 count
+            bytes <- target
+            first <- 0
 
     member _.Count = count
 
-    member _.Add(added: byte array) =
-        if first + count + added.Length > bytes.Length then
-            let larger = Array.zeroCreate (max (count + added.Length) (2 * count))
-            Array.blit bytes first larger 0 count
-            bytes <- larger
-            first <- 0
+    /// Free room after what is there, for a read to write into. It grows when reads fill it.
+    member _.Room() : Memory<byte> =
+        if count = 0 && bytes.Length < wanted then bytes <- Array.zeroCreate wanted
+        elif first + count = bytes.Length then makeRoom 1
 
+        Memory<byte>(bytes, first + count, bytes.Length - first - count)
+
+    /// The read has written this many bytes into the room.
+    member _.Arrived(length: int) =
+        count <- count + length
+        if first + count = bytes.Length then wanted <- min largest (2 * bytes.Length)
+
+    member this.Add(added: byte array) =
+        makeRoom added.Length
         Array.blit added 0 bytes (first + count) added.Length
-        count <- count + added.Length
-
-    member _.Take(length: int) =
-        let taken = Array.sub bytes first length
-        first <- first + length
-        count <- count - length
-        if count = 0 then first <- 0
-        taken
+        this.Arrived added.Length
 
     member _.View = ReadOnlySpan<byte>(bytes, first, count)
 
     member _.Discard(length: int) =
         first <- first + length
         count <- count - length
-        if count = 0 then first <- 0
+
+        if count = 0 then
+            first <- 0
+            if bytes.Length > largest then bytes <- Array.zeroCreate 0
+
+    member this.Take(length: int) =
+        let taken = Array.sub bytes first length
+        this.Discard length
+        taken
 
 /// <summary>
 /// An open connection. It closes when the scope that opened it closes, or earlier with <c>Network.close</c>.
@@ -140,11 +165,12 @@ type internal Inbox() =
 type Connection internal
     (remote: Endpoint,
      keepAlive: TimeSpan -> unit,
-     receive: Flow<unit, NetworkError, byte array option>,
+     receive: Inbox -> Flow<unit, NetworkError, bool>,
      send: byte array -> Flow<unit, NetworkError, unit>,
      close: unit -> unit,
      turn: FlowSemaphore) =
     let inbox = Inbox()
+    let more = receive inbox
     let mutable reading = 0
 
     /// <summary>
@@ -155,7 +181,8 @@ type Connection internal
     member internal _.StartReading() = Interlocked.CompareExchange(&reading, 1, 0) = 0
     member internal _.StopReading() = Volatile.Write(&reading, 0)
     member internal _.Inbox = inbox
-    member internal _.Receive = receive
+    /// Adds what comes next to the inbox. False when the other side has closed.
+    member internal _.More = more
     member internal _.Send(bytes: byte array) = Semaphore.withPermit turn (send bytes)
     member internal _.Close() = close ()
 
@@ -194,6 +221,37 @@ module internal Live =
             | Some known -> Flow.fail known
             | None -> Flow.die error)
 
+    /// The same for reading and writing, which are often done at once. Then no task is made. `finish` runs as soon as the
+    /// operation has ended, so an interruption cannot come between them.
+    let private transfer
+        (known: exn -> NetworkError option)
+        (finish: 'value -> 'result)
+        (operation: CancellationToken -> ValueTask<'value>)
+        : Flow<unit, NetworkError, 'result> =
+        Flow.fromValueTaskResult (fun stop ->
+            let failed (error: exn) : Result<'result, NetworkError> =
+                match known error with
+                | Some known -> Error known
+                | None ->
+                    ExceptionDispatchInfo.Throw error
+                    Unchecked.defaultof<_>
+
+            try
+                let started = operation stop
+
+                if started.IsCompletedSuccessfully then
+                    ValueTask<Result<'result, NetworkError>>(Ok(finish started.Result))
+                else
+                    ValueTask<Result<'result, NetworkError>>(task {
+                        try
+                            let! value = started
+                            return Ok(finish value)
+                        with error ->
+                            return failed error
+                    })
+            with error ->
+                ValueTask<Result<'result, NetworkError>>(failed error))
+
     let private dispose (it: IDisposable) = Flow.sync it.Dispose
 
     /// A stream with what is known of its other side. Only TCP has a socket.
@@ -230,7 +288,6 @@ module internal Live =
             let stream = opened.Stream
             let! turn = Semaphore.make 1
             let! gone = Deferred.make ()
-            let chunk = Array.zeroCreate<byte> 65536
 
             let portGone = NetworkError.ConnectionLost "the port is gone"
 
@@ -245,26 +302,32 @@ module internal Live =
                 else
                     operation
 
-            let receive =
-                attempt lost (fun stop -> task {
-                    match! stream.ReadAsync(chunk.AsMemory(), stop) with
-                    | 0 -> return None
-                    | count -> return Some(Array.sub chunk 0 count)
-                })
-                |> Flow.bind (function
+            let receive (inbox: Inbox) =
+                let read =
+                    (fun stop -> stream.ReadAsync(inbox.Room(), stop))
+                    |> transfer lost (fun length ->
+                        inbox.Arrived length
+                        length > 0)
+
+                if opened.IsSerial then
                     // Nobody closes a serial line in good order.
-                    | None when opened.IsSerial -> Flow.fail portGone
-                    | received -> Flow.succeed received)
-                |> whileThere
+                    read |> Flow.bind (fun some -> if some then Flow.succeed true else Flow.fail portGone) |> whileThere
+                else
+                    read
 
             // A flush of a serial port waits for the wire and cannot be stopped. The write has ended when the system has
             // the bytes.
             let send (bytes: byte array) =
-                attempt lost (fun stop -> task {
-                    do! stream.WriteAsync(bytes.AsMemory(), stop)
-                    if not opened.IsSerial then do! stream.FlushAsync stop
-                })
-                |> whileThere
+                let write (stop: CancellationToken) =
+                    let written = stream.WriteAsync(bytes.AsMemory(), stop)
+
+                    if written.IsCompletedSuccessfully then
+                        ValueTask<unit>(())
+                    else
+                        ValueTask<unit>(task { do! written })
+
+                // A pipe and a socket have nothing to flush: the system has the bytes when the write has ended.
+                write |> transfer lost id |> whileThere
 
             let keepAlive = opened.Socket |> Option.map keepAlive |> Option.defaultValue ignore
             return Connection(opened.Remote, keepAlive, receive, send, stream.Dispose, turn)
@@ -592,28 +655,17 @@ module Network =
 
     /// Refuses a second reader. The flag is set inside what is ensured, so an interruption cannot leave it behind.
     let private reading (connection: Connection) (work: Flow<'env, NetworkError, 'value>) =
+        let guarded = work |> Flow.ensuring (Flow.sync connection.StopReading)
+
         Flow.delay (fun () ->
-            let isReading = ref false
-
-            flow {
-                isReading.Value <- connection.StartReading()
-
-                if isReading.Value then
-                    return! work
-                else
-                    return! Flow.die (InvalidOperationException "Another fiber is reading from this connection. Only one can.")
-            }
-            |> Flow.ensuring (Flow.sync (fun () -> if isReading.Value then connection.StopReading())))
+            if connection.StartReading() then
+                guarded
+            else
+                Flow.die (InvalidOperationException "Another fiber is reading from this connection. Only one can."))
 
     /// Waits for more bytes. False when the other side has closed the connection.
     let private more (connection: Connection) =
-        connection.Receive
-        |> Flow.localEnv ignore
-        |> Flow.map (function
-            | Some bytes ->
-                connection.Inbox.Add bytes
-                true
-            | None -> false)
+        connection.More |> Flow.localEnv ignore
 
     let private cutOff = NetworkError.ConnectionLost "the other side closed it in the middle of a message"
 
@@ -814,14 +866,15 @@ type TestNetwork() =
             let ending remote (inward: Queue<byte array option>) (outward: Queue<byte array option>) turn (mine: bool ref) (theirs: bool ref) =
                 let ended = ref false
 
-                let receive =
+                let receive (inbox: Inbox) =
                     flow {
                         if mine.Value then return! Flow.fail gone
-                        elif ended.Value then return None
+                        elif ended.Value then return false
                         else
                             let! received = Dequeue.take inward
+                            received |> Option.iter inbox.Add
                             if received.IsNone then ended.Value <- true
-                            if mine.Value then return! Flow.fail gone else return received
+                            if mine.Value then return! Flow.fail gone else return received.IsSome
                     }
 
                 let send bytes =
