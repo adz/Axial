@@ -17,6 +17,7 @@
     <Compile Include="ProcessRuntimeTests.fs" />
     <Compile Include="ProcessStreamingTests.fs" />
     <Compile Include="ProcessLaunchTests.fs" />
+    <Compile Include="ProcessWhileRunningTests.fs" />
     <Compile Include="DependencyInjectionIntegrationTests.fs" />
     <Compile Include="TestDoubleTests.fs" />
   </ItemGroup>

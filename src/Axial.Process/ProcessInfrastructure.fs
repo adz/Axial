@@ -155,6 +155,7 @@ type TestProcess() =
     let launches = ResizeArray<ProcessLaunch>()
     let mutable launchHandler: (ProcessLaunch -> Flow<unit, ProcessError, unit>) option = None
     let mutable processId = 4242
+    let mutable staysRunning = false
 
     let mutable resultHandler: ProcessSpec -> ProcessResult =
         fun _ -> invalidOp "Configure TestProcess.RunHandler."
@@ -177,6 +178,12 @@ type TestProcess() =
     member _.ProcessId
         with get () = processId
         and set value = processId <- value
+
+    /// <summary>When true, a run reports its start and its outputs and then runs until it is interrupted.</summary>
+    /// <remarks>Use it to test code that calls <c>Process.whileRunning</c>. <c>RunHandler</c> is not called.</remarks>
+    member _.StaysRunning
+        with get () = staysRunning
+        and set value = staysRunning <- value
 
     member _.Outputs
         with get () = outputs
@@ -250,7 +257,10 @@ type TestProcess() =
                         for output in outputs do
                             do! observe output
 
-                        return resultHandler specification
+                        if staysRunning then
+                            return! Flow.never
+                        else
+                            return resultHandler specification
                     })
 
         member _.Launch(launch) =

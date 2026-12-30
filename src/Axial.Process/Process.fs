@@ -816,6 +816,87 @@ module Process =
     let inline toFlow source =
         toFlowSpecification (toSpecification source)
 
+    [<EditorBrowsable(EditorBrowsableState.Never)>]
+    let whileRunningSpecification<'env, 'error, 'value when 'env :> IHasProcess>
+        (work: Flow<'env, 'error, 'value>)
+        (onProgramError: ProcessError -> 'error)
+        (specification: ProcessSpec)
+        : Flow<'env, 'error, 'value> =
+        flow {
+            let! (allStarted: Deferred<Never, unit>) = Deferred.make ()
+            let lastStage = specification.Commands.Length - 1
+
+            let observer =
+                { new IProcessStartedObserver with
+                    member _.Invoke(stage, processId, command, startedAt, close, signal) =
+                        let configured =
+                            match specification.OnStarted with
+                            | Some handler -> handler.Invoke(stage, processId, command, startedAt, close, signal)
+                            | None -> Flow.succeed ()
+
+                        if stage = lastStage then
+                            configured |> Flow.bind (fun () -> Deferred.succeed () allStarted |> Flow.map ignore)
+                        else
+                            configured }
+
+            // A result made by TestProcess has no stages.
+            let finalStage (result: ProcessResult) =
+                List.tryLast result.Stages
+                |> Option.defaultWith (fun () -> {
+                    Stage = lastStage
+                    ProcessId = 0
+                    Command = Configuration.renderCommand specification.Commands[lastStage]
+                    ExitCode = result.ExitCode
+                    Succeeded = true
+                    StartedAt = result.StartedAt
+                    Duration = result.Duration
+                    StdOutCapture = result.StdOutCapture
+                    StdErrCapture = result.StdErrCapture
+                })
+
+            // Streaming mode keeps a bounded tail of stdout: this program may write for days.
+            let program =
+                { specification with OnStarted = Some observer; Mode = ExecutionMode.Streaming }
+                |> toFlowSpecification
+                |> Flow.bind (fun result -> Flow.fail (ProcessError.StageFailed { Stage = finalStage result; Result = result }))
+                |> Flow.mapError onProgramError
+
+            let workOnceStarted =
+                Deferred.await allStarted
+                |> Flow.widenError
+                |> Flow.bind (fun () -> work)
+
+            return! Flow.race workOnceStarted program
+        }
+
+    /// <summary>Runs a flow while a program is running, and stops the program when the flow is done.</summary>
+    /// <remarks>
+    /// Use it for a program that the work needs, such as a server. The work starts once every stage has started and its
+    /// <c>onStarted</c> handler has returned. Started does not mean ready: wait inside the work until the program
+    /// answers. When the work ends, with a value, an error or an interruption, the program is stopped by its
+    /// <c>stopGracefully</c> policy, or killed when it has none, and the flow waits until it is gone.
+    /// A program that ends first interrupts the work and gives <c>ProcessError.StageFailed</c>, also when its exit code
+    /// is an accepted one such as 0. No time limit applies unless the source sets one. Only the last 64 KiB of
+    /// stdout is retained unless the source configures its capture.
+    /// </remarks>
+    /// <param name="work">The flow to run beside the program. Its value is the result.</param>
+    /// <param name="onProgramError">Turns the program's error into the error type of the work, usually a case of it.
+    /// Pass <c>id</c> when the work fails with <c>ProcessError</c> too.</param>
+    /// <param name="source">The <c>ProcessCommand</c> or <c>ProcessSpec</c> that has to keep running.</param>
+    /// <returns>A flow with the value of the work. It fails with the error of the work, or with the mapped error of the program.</returns>
+    /// <example>
+    /// <code>
+    /// Process.commandArgs "camera-server" []
+    /// |&gt; Process.whileRunning takePhotographs ServerFailed
+    /// </code>
+    /// </example>
+    let inline whileRunning
+        (work: Flow<'env, 'error, 'value>)
+        (onProgramError: ProcessError -> 'error)
+        source
+        : Flow<'env, 'error, 'value> =
+        whileRunningSpecification work onProgramError (toSpecification source)
+
     /// <summary>Starts one command without waiting for it, capturing its output, or owning its lifetime.</summary>
     /// <remarks>
     /// Use it to hand off to an editor or another desktop program. The flow succeeds once the child has started; the

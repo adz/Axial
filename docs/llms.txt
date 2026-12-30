@@ -126,6 +126,10 @@ Look up Axial API signatures, docs, and examples for the installed version with 
   .NET's Process.CloseMainWindow/Kill or sending one signal. `ProcessStarted.Signal` sends one stage-local request
   with no escalation, does not change a running ladder, and is a no-op after stage exit.
 
+- To run a flow while a program such as a server runs, use `Process.whileRunning work ServerFailed`;
+  the second argument maps `ProcessError` to the error of the work. It stops the program when the work ends, and fails with
+  `ProcessError.StageFailed` when the program ends first, even with exit code 0. Started is not ready: wait inside the
+  work. In tests set `StaysRunning` on the test process.
 - Open `Axial.Process.DSL` for `cmd`, `cwd`, `env`, routing/capture helpers, and `=>`. Interpolation holes are
   individual native arguments; `bash`, `sh`, and `pwsh` explicitly opt into shell syntax with values passed separately.
 - Configure a `ProcessCommand` before connecting it. `=>` connects native streams; `pipeTo` is its pipeline form.

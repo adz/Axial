@@ -60,6 +60,7 @@ including their cancellation and cleanup. It does not invoke a shell unless you 
 - [Write a script or use shell syntax](scripts.html)
 - [Use stdin, routes, fan-in, or parallel commands](dsl-recipes.html)
 - [Open an editor, file manager or URL](launching-desktop-programs.html)
+- [Work while a program runs, such as a server](while-a-program-runs.html)
 - [Use Axial.Process from Fable](fable.html)
 
 ## Reference

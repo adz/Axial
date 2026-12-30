@@ -32,7 +32,7 @@ api:
       title: Execute workflows
       order: 60
       summary: Choose lazy Flow composition or a direct script boundary.
-      members: [toFlow, toFlowSpecification, run, runWith, tryRun, tryRunWith, unwrapRun, service]
+      members: [toFlow, toFlowSpecification, whileRunning, whileRunningSpecification, run, runWith, tryRun, tryRunWith, unwrapRun, service]
     - id: launch
       title: Launch desktop programs
       order: 65
@@ -72,6 +72,9 @@ reap. A request matching the first policy step is not sent twice to its addresse
 Unlike .NET's `System.Diagnostics.Process.CloseMainWindow` / `Kill` or sending one signal, `Close` owns shutdown
 and escalates after grace periods (immediately without a policy). Use `ProcessStarted.Signal` for one stage-local
 request with no escalation. Signal does not change an active ladder, and succeeds without sending after stage exit.
+
+`whileRunning` runs a flow beside a program and stops the program when the flow is done; see
+[work while a program runs](/process/while-a-program-runs.html).
 
 See [Commands and composition](/process/composition.html), [output capture](/process/output-capture.html), and
 [streaming output](/process/streaming.html), and [process identity and graceful stop](/process/process-lifecycle.html) for examples.
