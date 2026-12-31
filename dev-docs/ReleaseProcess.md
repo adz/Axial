@@ -35,13 +35,19 @@ dotnet livedocs history-check
 5. Push `main`, then create and push the release tag. The workflow builds and runs the tool from that tag's own
    checkout, including when resuming a release, and checks policy before packaging or publishing.
 
-The tag-triggered release workflow validates Axial, captures an immutable FsLiveDocs documentation capsule, verifies the
-candidate against the committed history, and publishes the capsule and NuGet packages as GitHub release assets. It then
-switches to the default branch, synchronizes the immutable capsule into `.livedocs/history.json`, verifies that history,
-commits it, and explicitly dispatches and awaits the LiveDocs Pages workflow. That workflow renders only the committed
-history. NuGet packages publish through the protected `nuget` environment using NuGet.org trusted publishing (OIDC via
-`NuGet/login@v1`, scoped to the `nuget` GitHub environment and the `NUGET_USER` repo variable — no long-lived API key
-stored in GitHub) only after Pages succeeds.
+The tag-triggered release workflow has these jobs. The packages do not wait for the documents:
+
+| Job | Waits for | What it does |
+| --- | --- | --- |
+| `packages` | | Reviews the policy, builds, runs every test, and packs |
+| `documents` | | Captures the immutable FsLiveDocs capsule and verifies it against the committed history |
+| `publish-nuget` | `packages` | Publishes to NuGet |
+| `release` | `packages`, `documents` | Publishes the GitHub release, records the capsule in `.livedocs/history.json` on the default branch, and dispatches and awaits the LiveDocs Pages workflow, which renders only the committed history |
+
+- `publish-nuget` uses the protected `nuget` environment and NuGet.org trusted publishing (OIDC via `NuGet/login@v1`, scoped to
+  that environment and the `NUGET_USER` repo variable). No long-lived API key is stored in GitHub.
+- When `documents` or `release` fails, the packages may be out already. Fix the cause and resume the release: packages that
+  are on NuGet are skipped.
 
 The LiveDocs workflow also verifies documentation on pull requests and deploys the current site from `main`.
 

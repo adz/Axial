@@ -23,33 +23,15 @@ env:
   DOTNET_INSTALL_DIR: /home/runner/.dotnet-pinned
 
 jobs:
-  release:
+  version:
     runs-on: ubuntu-latest
     permissions:
-      actions: write
-      contents: write
-
+      contents: read
+    outputs:
+      value: ${{ steps.version.outputs.value }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
-      - name: Check out Axial tag
-        uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-
-      - name: Set up .NET 10
-        uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: 10.0.402
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v5
-        with:
-          node-version: 22.x
-
-      - name: Restore local tools
-        run: dotnet tool restore
-
-      - name: Restore
-        run: dotnet restore
+      - uses: actions/checkout@v5
 
       - name: Resolve release version
         id: version
@@ -69,56 +51,54 @@ jobs:
           echo "value=$version" >> "$GITHUB_OUTPUT"
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
 
-      - name: Check out resolved release tag
+  # Everything that can stop a package: the policy review, the full build, and every test. The packages go to NuGet as
+  # soon as this has passed. The documents are built beside it, and do not hold them up.
+  packages:
+    runs-on: ubuntu-latest
+    needs: version
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the release tag
         uses: actions/checkout@v5
         with:
-          ref: ${{ steps.version.outputs.tag }}
+          ref: ${{ needs.version.outputs.tag }}
           fetch-depth: 0
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.402
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22.x
+
+      - name: Restore local tools
+        run: dotnet tool restore
+
+      - name: Restore
+        run: dotnet restore
 
       - name: Build the axial tool
         run: |
-          dotnet tool restore
-          dotnet restore
           dotnet build src/Axial.Tool/Axial.Tool.fsproj --configuration Release --no-restore --nologo -v minimal
 
       - name: Check source inventory
         run: bash scripts/check-source-inventory.sh
 
       - name: Check release notes
-        run: bash scripts/check-release-notes.sh "${{ steps.version.outputs.value }}"
+        run: bash scripts/check-release-notes.sh "${{ needs.version.outputs.value }}"
 
       # One Release build: check reviews policy first, then builds and exports Full coverage.
       # Version is inherited by MSBuild from the environment, including the nested build.
       - name: Build with full guardrails and policy review checkpoint
         env:
-          Version: ${{ steps.version.outputs.value }}
+          Version: ${{ needs.version.outputs.value }}
         run: |
           bash scripts/ensure-guardrails-built.sh Release
           dotnet --roll-forward Major artifacts/bin/Axial.Tool/release/Axial.Tool.dll check --full --configuration Release
-
-      - name: Check documentation conventions
-        run: bash scripts/check-docs-conventions.sh
-
-      # Capture audits and executes the documentation examples once and writes the capsule from
-      # that result. A separate `livedocs test` here would execute every example a second time.
-      - name: Capture immutable documentation
-        id: docs
-        shell: bash
-        run: |
-          version="${{ steps.version.outputs.value }}"
-          capsule="Axial-$version-livedocs.zip"
-          mkdir -p artifacts/release
-          dotnet livedocs capture --warn-as-error --version "$version" --output "artifacts/release/$capsule"
-          echo "capsule=$capsule" >> "$GITHUB_OUTPUT"
-
-      - name: Verify the candidate renders in the release history
-        if: github.ref_type == 'tag'
-        run: |
-          dotnet livedocs history-check \
-            --capsule "$PWD/artifacts/release/${{ steps.docs.outputs.capsule }}" \
-            --version "${{ steps.version.outputs.value }}" \
-            --interactive false \
-            --banner false
 
       - name: Test
         run: dotnet test Axial.slnx --configuration Release --no-build --nologo -v minimal
@@ -136,84 +116,86 @@ jobs:
         run: bash scripts/run-aot-probe.sh
 
       - name: Pack libraries
-        run: bash scripts/pack.sh -r -v "${{ steps.version.outputs.value }}"
+        run: bash scripts/pack.sh -r -v "${{ needs.version.outputs.value }}"
 
-      - name: Create draft release with immutable inputs
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          version="${{ steps.version.outputs.value }}"
-          tag="${{ steps.version.outputs.tag }}"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            echo "GitHub release $tag already exists; preserving its immutable assets."
-            # A retry rebuilds the docs capsule locally, but its bytes (and therefore its
-            # sha256) are not guaranteed to match what was actually uploaded on the first
-            # successful attempt. Re-download the real asset so the checksum we hand to
-            # livedocs.yml always matches what's actually at the release URL - otherwise
-            # build-history's checksum verification fails (see the 0.7.0 LiveDocs failure).
-            gh release download "$tag" \
-              --pattern "${{ steps.docs.outputs.capsule }}" \
-              --dir artifacts/release \
-              --clobber
-          else
-            gh release create "$tag" --draft --notes-file "dev-docs/releases/$version.md" --title "$tag"
-            gh release upload "$tag" \
-              artifacts/package/*.nupkg \
-              artifacts/package/*.snupkg \
-              "artifacts/release/${{ steps.docs.outputs.capsule }}" \
-              "artifacts/release/${{ steps.docs.outputs.capsule }}.report.json"
-            gh release edit "$tag" --draft=false
-          fi
-
-      - name: Record release documentation and await GitHub Pages
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          branch="${{ github.event.repository.default_branch }}"
-          git fetch origin "$branch"
-          git switch "$branch"
-          version="${{ steps.version.outputs.value }}"
-          # The release API can lag the upload, so a single sync may miss the new capsule (0.11.3).
-          for attempt in $(seq 1 20); do
-            dotnet livedocs history-sync "$GITHUB_REPOSITORY" \
-              --output .livedocs/history.json \
-              --interactive false \
-              --banner false
-            jq -e --arg v "$version" 'any(.Entries[]; .Version == $v)' .livedocs/history.json >/dev/null && break
-            [ "$attempt" = 20 ] && { echo "Release history never listed $version." >&2; exit 1; }
-            sleep 15
-          done
-          dotnet livedocs history-check --interactive false --banner false
-          if ! git diff --quiet -- .livedocs/history.json; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add .livedocs/history.json
-            git commit -m "Record ${{ steps.version.outputs.value }} in the release history"
-            git push origin "$branch"
-          fi
-          sha="$(git rev-parse HEAD)"
-          gh workflow run livedocs.yml --ref "$branch"
-          for attempt in $(seq 1 60); do
-            run_id="$(gh run list --workflow livedocs.yml --branch "$branch" --json databaseId,event,headSha \
-              --jq '[.[] | select(.event == "workflow_dispatch" and .headSha == "'"$sha"'")][0].databaseId // 0')"
-            [ "$run_id" != "0" ] && break
-            sleep 2
-          done
-          [ "$run_id" != "0" ] || { echo "LiveDocs run for $sha was not observed." >&2; exit 1; }
-          gh run watch "$run_id" --exit-status
-
-      - name: Upload packages for NuGet publication
+      - name: Upload the packages
         uses: actions/upload-artifact@v5
         with:
           name: packages
           path: artifacts/package/
           if-no-files-found: error
 
+  documents:
+    runs-on: ubuntu-latest
+    needs: version
+    permissions:
+      contents: read
+    outputs:
+      capsule: ${{ steps.docs.outputs.capsule }}
+    steps:
+      - name: Check out the release tag
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+          fetch-depth: 0
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.402
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22.x
+
+      - name: Restore local tools
+        run: dotnet tool restore
+
+      - name: Restore
+        run: dotnet restore
+
+      - name: Build
+        env:
+          Version: ${{ needs.version.outputs.value }}
+        run: |
+          bash scripts/ensure-guardrails-built.sh Release
+          dotnet build Axial.slnx --configuration Release --no-restore --nologo -v minimal
+
+      - name: Check documentation conventions
+        run: bash scripts/check-docs-conventions.sh
+
+      # Capture audits and executes the documentation examples once and writes the capsule from
+      # that result. A separate `livedocs test` here would execute every example a second time.
+      - name: Capture immutable documentation
+        id: docs
+        shell: bash
+        run: |
+          version="${{ needs.version.outputs.value }}"
+          capsule="Axial-$version-livedocs.zip"
+          mkdir -p artifacts/release
+          dotnet livedocs capture --warn-as-error --version "$version" --output "artifacts/release/$capsule"
+          echo "capsule=$capsule" >> "$GITHUB_OUTPUT"
+
+      - name: Verify the candidate renders in the release history
+        if: github.ref_type == 'tag'
+        run: |
+          dotnet livedocs history-check \
+            --capsule "$PWD/artifacts/release/${{ steps.docs.outputs.capsule }}" \
+            --version "${{ needs.version.outputs.value }}" \
+            --interactive false \
+            --banner false
+
+      - name: Upload the documents
+        uses: actions/upload-artifact@v5
+        with:
+          name: documents
+          path: artifacts/release/
+          if-no-files-found: error
+
   publish-nuget:
     runs-on: ubuntu-latest
-    needs: release
+    needs: packages
     environment: nuget
     permissions:
       contents: read
@@ -274,3 +256,103 @@ jobs:
               dotnet nuget push "$snupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
             fi
           done
+
+  # The release page, and the documents on the website. A failure here leaves the published packages alone: resume it.
+  release:
+    runs-on: ubuntu-latest
+    needs: [version, packages, documents]
+    permissions:
+      actions: write
+      contents: write
+    steps:
+      - name: Check out the release tag
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+          fetch-depth: 0
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.402
+
+      - name: Restore local tools
+        run: dotnet tool restore
+
+      - name: Download the packages
+        uses: actions/download-artifact@v5
+        with:
+          name: packages
+          path: artifacts/package
+
+      - name: Download the documents
+        uses: actions/download-artifact@v5
+        with:
+          name: documents
+          path: artifacts/release
+
+      - name: Create draft release with immutable inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          version="${{ needs.version.outputs.value }}"
+          tag="${{ needs.version.outputs.tag }}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "GitHub release $tag already exists; preserving its immutable assets."
+            # A retry rebuilds the docs capsule locally, but its bytes (and therefore its
+            # sha256) are not guaranteed to match what was actually uploaded on the first
+            # successful attempt. Re-download the real asset so the checksum we hand to
+            # livedocs.yml always matches what's actually at the release URL - otherwise
+            # build-history's checksum verification fails (see the 0.7.0 LiveDocs failure).
+            gh release download "$tag" \
+              --pattern "${{ needs.documents.outputs.capsule }}" \
+              --dir artifacts/release \
+              --clobber
+          else
+            gh release create "$tag" --draft --notes-file "dev-docs/releases/$version.md" --title "$tag"
+            gh release upload "$tag" \
+              artifacts/package/*.nupkg \
+              artifacts/package/*.snupkg \
+              "artifacts/release/${{ needs.documents.outputs.capsule }}" \
+              "artifacts/release/${{ needs.documents.outputs.capsule }}.report.json"
+            gh release edit "$tag" --draft=false
+          fi
+
+      - name: Record release documentation and await GitHub Pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          branch="${{ github.event.repository.default_branch }}"
+          git fetch origin "$branch"
+          git switch "$branch"
+          version="${{ needs.version.outputs.value }}"
+          # The release API can lag the upload, so a single sync may miss the new capsule (0.11.3).
+          for attempt in $(seq 1 20); do
+            dotnet livedocs history-sync "$GITHUB_REPOSITORY" \
+              --output .livedocs/history.json \
+              --interactive false \
+              --banner false
+            jq -e --arg v "$version" 'any(.Entries[]; .Version == $v)' .livedocs/history.json >/dev/null && break
+            [ "$attempt" = 20 ] && { echo "Release history never listed $version." >&2; exit 1; }
+            sleep 15
+          done
+          dotnet livedocs history-check --interactive false --banner false
+          if ! git diff --quiet -- .livedocs/history.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add .livedocs/history.json
+            git commit -m "Record ${{ needs.version.outputs.value }} in the release history"
+            git push origin "$branch"
+          fi
+          sha="$(git rev-parse HEAD)"
+          gh workflow run livedocs.yml --ref "$branch"
+          for attempt in $(seq 1 60); do
+            run_id="$(gh run list --workflow livedocs.yml --branch "$branch" --json databaseId,event,headSha \
+              --jq '[.[] | select(.event == "workflow_dispatch" and .headSha == "'"$sha"'")][0].databaseId // 0')"
+            [ "$run_id" != "0" ] && break
+            sleep 2
+          done
+          [ "$run_id" != "0" ] || { echo "LiveDocs run for $sha was not observed." >&2; exit 1; }
+          gh run watch "$run_id" --exit-status
