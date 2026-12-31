@@ -77,6 +77,7 @@ module Activity =
         (sourceFlow: Flow<'env, 'error, 'value>)
         : Flow<'env, 'error, 'value> =
         Flow(fun env cancellationToken ->
+            let previous = System.Diagnostics.Activity.Current
             let activity = activitySource.StartActivity(name)
 
             if not (isNull activity) then
@@ -118,19 +119,24 @@ module Activity =
                     Tags.stampExit renderError activity exit
                     activity.Dispose()
 
-                Platform.tryExecution
-                    (fun () ->
-                        operation env cancellationToken
-                        |> Execution.fold
-                            (fun value ->
-                                settle (Exit.Success value)
-                                Execution.ofValue value)
-                            (fun cause ->
-                                settle (Exit.Failure cause)
-                                Execution.ofCause cause))
-                    (fun error ->
-                        settle (Exit.Failure(Platform.causeOfThrown cancellationToken error))
-                        raise error))
+                try
+                    Platform.tryExecution
+                        (fun () ->
+                            operation env cancellationToken
+                            |> Execution.fold
+                                (fun value ->
+                                    settle (Exit.Success value)
+                                    Execution.ofValue value)
+                                (fun cause ->
+                                    settle (Exit.Failure cause)
+                                    Execution.ofCause cause))
+                        (fun error ->
+                            settle (Exit.Failure(Platform.causeOfThrown cancellationToken error))
+                            raise error)
+                finally
+                    // Work that still runs took the activity along as its current one. The caller goes on without it:
+                    // ending the activity later, in the context of that work, cannot take it away here.
+                    System.Diagnostics.Activity.Current <- previous)
 
     /// <summary>Wraps a flow in an application-owned activity source, rendering typed errors without reflection.</summary>
     /// <remarks>Errors are rendered with their own <c>ToString</c>, or by type name when that ToString needs reflection NativeAOT removed. Use <c>traceWith</c> to supply a renderer.</remarks>

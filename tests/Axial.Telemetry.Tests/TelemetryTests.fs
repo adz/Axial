@@ -203,6 +203,36 @@ module TelemetryTests =
         | other -> failwithf "Expected one async-op span, got %A" other
 
     [<Fact>]
+    let ``ActivityTracer.Trace: the span is current inside its flow, and no longer once the flow has settled`` () =
+        use appSource = new ActivitySource(appTracerSourceName)
+        let appTracer = ActivityTracer.create appSource
+        let current () = Flow.delay (fun () -> Activity.Current |> Option.ofObj |> Option.map _.OperationName |> Flow.succeed)
+
+        for wait in [ Flow.succeed (); Flow.sleep (System.TimeSpan.FromMilliseconds 5.0) ] do
+            let seen = ref (Exit.Success(None, None, None))
+
+            captureSpans (fun () ->
+                use _ = appSource.StartActivity "outer"
+                seen.Value <-
+                    flow {
+                        let! before, after =
+                            flow {
+                                let! before = current ()
+                                do! wait
+                                let! after = current ()
+                                return before, after
+                            }
+                            |> appTracer.Trace "inner"
+
+                        let! outside = current ()
+                        return before, after, outside
+                    }
+                    |> Flow.runSync (clockEnv ()))
+            |> ignore
+
+            test <@ seen.Value = Exit.Success(Some "inner", Some "inner", Some "outer") @>
+
+    [<Fact>]
     let ``Activity.trace: stamps typed failures, defects, and interruptions onto the span`` () =
         use appSource = new ActivitySource(appTracerSourceName)
         let appTracer = ActivityTracer.create appSource
