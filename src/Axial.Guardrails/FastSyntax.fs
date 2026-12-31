@@ -313,14 +313,27 @@ let analyzeRuleWith (judged: range -> EffectRule -> EffectUse.Verdict -> unit) r
                     if wants "RaiseInFlow" && directlyInFlow path && RaiseInFlowAnalyzer.raiseNames.Contains text then
                         add "RaiseInFlow" "AXG003" expr.Range "A direct raise in flow bypasses typed errors. Use Flow.fail for a typed failure, or Flow.die for a defect; Full checks the error type."
                     let raw =
-                        [ "System.Threading.Thread"; "System.Threading.CancellationTokenSource"; "System.Threading.Tasks.Task"; "System.Threading.Tasks.TaskCompletionSource" ]
-                        |> List.exists (fun full -> spells full text)
-                        || (not constructor
-                            && (spellsMember "System.Threading.Tasks.Task" "Run" text
-                                || spellsMember "System.Threading.Tasks.Task.Factory" "StartNew" text
-                                || (text.Contains '.' && spells "System.Threading.ThreadPool" (text.Substring(0, text.LastIndexOf '.')))))
-                    if wants "RawConcurrency" && not rawExempt && raw then
-                        add "RawConcurrency" "AXG009" expr.Range ConcurrencyHazardsAnalyzer.RawConcurrencyAdvice
+                        let argument =
+                            match expr with
+                            | SynExpr.New(expr = argument) | SynExpr.App(argExpr = argument) -> Some(strip argument)
+                            | _ -> None
+                        let any names = names |> List.exists (fun full -> spells full text)
+                        if any [ "System.Threading.CancellationTokenSource" ] then
+                            match argument with
+                            | None | Some(SynExpr.Const(SynConst.Unit, _)) -> Some ConcurrencyHazardsAnalyzer.StopSignal
+                            | Some _ -> Some ConcurrencyHazardsAnalyzer.TimeLimit
+                        elif any [ "System.Threading.Tasks.TaskCompletionSource" ] then Some ConcurrencyHazardsAnalyzer.HandOver
+                        elif any [ "System.Threading.Thread" ] then Some ConcurrencyHazardsAnalyzer.OwnThread
+                        elif any [ "System.Threading.Tasks.Task" ]
+                             || (not constructor
+                                 && (spellsMember "System.Threading.Tasks.Task" "Run" text
+                                     || spellsMember "System.Threading.Tasks.Task.Factory" "StartNew" text
+                                     || (text.Contains '.' && spells "System.Threading.ThreadPool" (text.Substring(0, text.LastIndexOf '.'))))) then
+                            Some ConcurrencyHazardsAnalyzer.StartedWork
+                        else None
+                    if wants "RawConcurrency" && not rawExempt then
+                        raw |> Option.iter (fun call ->
+                            add "RawConcurrency" "AXG009" expr.Range (ConcurrencyHazardsAnalyzer.rawConcurrencyAdvice call))
                     if wants "WaitForFacts" && role = Some Policy.Test && not constructor && spellsMember "System.Threading.Thread" "Sleep" text
                        && (match expr with SynExpr.App _ -> true | _ -> false) && not (approvedHelper path) then
                         add "WaitForFacts" "AXG013" expr.Range "Wait for a fact, not elapsed time. Complete a Deferred or TaskCompletionSource and wait with a deadline, or step the test clock. Full checks cancellation waits and timeout constants."

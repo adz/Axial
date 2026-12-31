@@ -19,6 +19,10 @@ Look up Axial API signatures, docs, and examples for the installed version with 
   `/getting-started/existing-task-application.html`.
 - Do not thread `CancellationToken` through flow signatures: the runtime owns it, and interruption (a timeout, a lost
   race, a cancelled run) cancels it for every child fiber and .NET call.
+- When .NET calls your code and wants a `Task`, write the handler as a flow and start it there with the token .NET gives:
+  `(handle request).StartAsTask(env, cancellationToken = token)`. `Flow.startTask` takes no token, so nothing can stop it.
+- A time limit is `Flow.timeout`, or `Flow.timeoutToOk` in cleanup; the first of two things is `Flow.race`. Both work in a
+  release function. Do not build them from `CancellationTokenSource`, `TaskCompletionSource` or `Task.WhenAny`.
 - `Flow.timeout`, `Flow.retry` with `Schedule`, and `Flow.sleep` use the runtime clock; `Flow.runTest` installs a test
   clock that moves only when the test advances it.
 - `Axial.Guardrails` is optional. Core `Axial` needs no analyzer or policy file. Add it when code settles or when

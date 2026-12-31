@@ -11,6 +11,66 @@ open FSharp.Compiler.Symbols.FSharpExprPatterns
 open FSharp.Compiler.Text
 open Axial.Guardrails.ResourceFromFiberAnalyzer
 
+/// What a raw concurrency call is there for, as far as the call itself shows it.
+type RawCall =
+    /// A cancellation source made with a delay.
+    | TimeLimit
+    /// A cancellation source without one: a stop signal kept beside the flow's own.
+    | StopSignal
+    /// A TaskCompletionSource: waiting for a value from elsewhere, or for the first of two things.
+    | HandOver
+    /// ContinueWith.
+    | Continuation
+    /// Task.Run, new Task, StartNew and the thread pool.
+    | StartedWork
+    /// A Thread.
+    | OwnThread
+
+/// AXG009's advice, shared by Fast and Full. Whoever reads it may see nothing else, so it says which function serves
+/// this call and gives code to copy. It shows no allowance comment: in a trial with a model that comment was the only
+/// code in the text, read as the expected answer, and was copied every time. The rule's page has claims and allowances.
+let rawConcurrencyAdvice call =
+    let fix, lookup =
+        match call with
+        | TimeLimit ->
+            "This CancellationTokenSource is a time limit: use Flow.timeout. In a release or other cleanup, "
+            + "which cannot fail: `Flow.attemptUnitTask (fun stop -> server.StopAsync stop) |> Flow.timeoutToOk "
+            + "(TimeSpan.FromSeconds 5.0) () |> Flow.recover report`, where report takes the exn and "
+            + "gives a flow that cannot fail. Elsewhere: `Flow.timeout (TimeSpan.FromSeconds 5.0) error`. When the time is up, the token given to the call is "
+            + "cancelled. In a release that token is fresh, also when the flow was interrupted.",
+            "Flow.timeout"
+        | StopSignal ->
+            "This CancellationTokenSource is a stop signal. A flow already has one, its own interruption, so "
+            + "do not keep another. To stop work, start it with `let! fiber = Flow.fork work` and stop it with "
+            + "`Fiber.interrupt fiber`; the end of its scope stops it too. When .NET gives you a token, such as "
+            + "a request's, pass it where the flow starts: `work.StartAsTask(env, cancellationToken = token)`. "
+            + "For a time limit use Flow.timeout.",
+            "Fiber.interrupt"
+        | HandOver ->
+            "This is a TaskCompletionSource. To take whichever of two things ends first, use `Flow.race first "
+            + "second`: it stops the other one and waits for its cleanup. To wait for a value from elsewhere, "
+            + "`let! slot = Deferred.make ()` and `Deferred.await slot`; a .NET callback fills it with "
+            + "`Deferred.succeedNow value slot`. To stop a flow when a .NET token is cancelled, start it with "
+            + "`work.StartAsTask(env, cancellationToken = token)`.",
+            "Flow.race"
+        | Continuation ->
+            "This is ContinueWith. Bind the task and go on in the next line: `let! value = Flow.fromTask (fun "
+            + "stop -> call stop)`. If this watches work that was left behind, do not leave it behind: "
+            + "Flow.race and Flow.timeout stop the work, wait for its cleanup and report its defects.",
+            "Flow.fromTask"
+        | StartedWork ->
+            "This starts a task that nobody owns. To start work beside this work, use `let! fiber = Flow.fork "
+            + "work`, and `Fiber.join fiber` for its result; it stops with its scope. For a call that blocks, "
+            + "`Flow.attemptBlocking (fun stop -> read stop)`.",
+            "Flow.fork"
+        | OwnThread ->
+            "This starts a thread that nobody owns. To run work on a thread of its own, use `Flow.runOn "
+            + "RunOn.DedicatedThread work`. For a call that blocks, `Flow.attemptBlocking (fun stop -> read "
+            + "stop)`.",
+            "Flow.runOn"
+    $"{fix} Run: dotnet axial api {lookup}. If Axial has nothing for this, "
+    + "https://adz.github.io/Axial/guardrails/diagnostics/raw-concurrency.html says what to do."
+
 let private expressions (ctx: CliContext) =
     match ctx.ParseFileResults.ParseTree with
     | ParsedInput.ImplFile(ParsedImplFileInput(contents = modules)) ->
@@ -34,6 +94,32 @@ let rec private handlerExpressions expr =
 
 let private key (r: range) = r.StartLine, r.StartColumn, r.EndLine, r.EndColumn
 
+/// Raw concurrency calls with what each is for. The range of a constructor or method is that of its name.
+let private rawCall (value: FSharpMemberOrFunctionOrValue) =
+    let owner = value.DeclaringEntity |> Option.bind _.TryFullName |> Option.defaultValue ""
+    let name = value.CompiledName
+    match owner with
+    | "System.Threading.Tasks.TaskCompletionSource" | "System.Threading.Tasks.TaskCompletionSource`1" when value.IsConstructor -> Some HandOver
+    | "System.Threading.CancellationTokenSource" when value.IsConstructor ->
+        // Every constructor with parameters takes a delay.
+        Some(if value.CurriedParameterGroups |> Seq.exists (fun group -> group.Count > 0) then TimeLimit else StopSignal)
+    | "System.Threading.Thread" when value.IsConstructor -> Some OwnThread
+    | "System.Threading.ThreadPool" -> Some StartedWork
+    | "System.Threading.Tasks.Task" | "System.Threading.Tasks.Task`1" when value.IsConstructor || name = "Run" -> Some StartedWork
+    | "System.Threading.Tasks.Task" | "System.Threading.Tasks.Task`1" when name = "ContinueWith" -> Some Continuation
+    | "System.Threading.Tasks.TaskFactory" | "System.Threading.Tasks.TaskFactory`1" when name = "StartNew" -> Some StartedWork
+    | _ -> None
+
+let private rawCalls (ctx: CliContext) =
+    SymbolIndex.memo ctx "AXG009.calls" (fun () ->
+        (SymbolIndex.forContext ctx).All
+        |> Seq.choose (fun site ->
+            match site.Symbol with
+            | :? FSharpMemberOrFunctionOrValue as value -> rawCall value |> Option.map (fun call -> key site.Range, call)
+            | _ -> None)
+        |> Seq.distinctBy fst
+        |> Map.ofSeq)
+
 let private symbolRanges code (ctx: CliContext) =
     (SymbolIndex.forContext ctx).All
     |> Seq.choose (fun site ->
@@ -41,19 +127,9 @@ let private symbolRanges code (ctx: CliContext) =
         | :? FSharpMemberOrFunctionOrValue as value ->
             let owner = value.DeclaringEntity |> Option.bind _.TryFullName |> Option.defaultValue ""
             let name = value.CompiledName
-            let taskType = Set.contains owner (set [ "System.Threading.Tasks.Task"; "System.Threading.Tasks.Task`1" ])
-            let taskFactory = Set.contains owner (set [ "System.Threading.Tasks.TaskFactory"; "System.Threading.Tasks.TaskFactory`1" ])
-            let raw =
-                (Set.contains owner (set [ "System.Threading.Tasks.TaskCompletionSource"; "System.Threading.Tasks.TaskCompletionSource`1" ]) && value.IsConstructor)
-                || (taskType && value.IsConstructor)
-                || (owner = "System.Threading.CancellationTokenSource" && value.IsConstructor)
-                || (owner = "System.Threading.Thread" && value.IsConstructor)
-                || owner = "System.Threading.ThreadPool"
-                || (taskType && Set.contains name (set [ "Run"; "ContinueWith" ]))
-                || (taskFactory && name = "StartNew")
             let matches =
                 match code with
-                | "AXG009" -> raw
+                | "AXG009" -> (rawCall value).IsSome
                 | "AXG011" -> owner = "System.Threading.CancellationToken" && (name = "get_None" || name = "None")
                 | _ -> false
             if matches then Some site.Range else None
@@ -187,18 +263,18 @@ let private collectRanges code (ctx: CliContext) =
 let rawRanges code (ctx: CliContext) =
     SymbolIndex.memo ctx (code + ".ranges") (fun () -> collectRanges code ctx)
 
-/// AXG009's advice, shared by Fast and Full.
-[<Literal>]
-let RawConcurrencyAdvice =
-    "Use Flow concurrency (Flow.fork, race, Queue, Deferred, Semaphore) instead of raw TPL. A file whose job is raw "
-    + "concurrency, such as an OS bridge, claims it on its Compile item (AxialCapability=\"concurrency\"); one "
-    + "deliberate call may carry `// axial-allow-raw-concurrency: (why: reason)` on the line above."
-
 let private descriptions =
-    Map.ofList [ "AXG009", RawConcurrencyAdvice
-                 "AXG010", "This catch-all handler ignores the exception. Consider narrowing the catch to the specific exception type(s), for example | :? FileNotFoundException ->. A typed catch need not use the exception value."
-                 "AXG011", "Use the runtime's uninterruptible cleanup primitive instead of CancellationToken.None."
-                 "AXG012", "Concurrent work is discarded. Await it or retain and join its owning fiber." ]
+    Map.ofList [ "AXG010", "This catch-all handler ignores the exception. Consider narrowing the catch to the specific exception type(s), for example | :? FileNotFoundException ->. A typed catch need not use the exception value."
+                 "AXG011",
+                 "Pass on the token that this code was given; Flow.fromTask and Flow.attemptTask give one. If "
+                 + "the call must finish although the flow is stopped, make it cleanup, which runs without the "
+                 + "flow's cancellation: `Flow.ensuring cleanup work`, or Flow.onExit when it depends on how "
+                 + "the work ended. Run: dotnet axial api Flow.ensuring."
+                 "AXG012",
+                 "This work is thrown away: nobody waits for it, and nobody hears when it fails. Await a task "
+                 + "with `let! value = Flow.fromTask (fun stop -> call stop)`; join a fiber with `Fiber.join "
+                 + "fiber`. If nobody should wait, say so with `Flow.forkDetached work`. Run: dotnet axial api "
+                 + "Flow.forkDetached." ]
 
 let private analyzeContained (config: GuardrailConfig.Config) code (ctx: CliContext) =
     let role = GuardrailConfig.resolvedPolicy config ctx |> Option.map _.Role
@@ -231,7 +307,10 @@ let private analyzeContained (config: GuardrailConfig.Config) code (ctx: CliCont
         // One deliberate raw call may carry a raw-concurrency allowance ending in `(why: reason)` or `(gap: name)`.
         |> List.filter (fun r -> not (code = "AXG009" && Suppressions.isAllowed ctx.SourceText r.StartLine "AXG009"))
         |> List.map (fun r ->
-            { Type = "Axial Concurrency Hazard"; Code = code; Message = descriptions[code]
+            let message =
+                if code = "AXG009" then rawConcurrencyAdvice (rawCalls ctx |> Map.tryFind (key r) |> Option.defaultValue StartedWork)
+                else descriptions[code]
+            { Type = "Axial Concurrency Hazard"; Code = code; Message = message
               Severity = Severity.Error; Range = r; Fixes = [] })
         |> List.map (fun message -> if code = "AXG010" then Suppressions.guideMessage config ctx message else message)
         |> GuardrailConfig.applyWith config EffectCatalog.CoreGuardrail ctx

@@ -233,6 +233,9 @@ module ApiTests =
             Assert.Contains("<!-- axial:api:start -->", first)
             Assert.Contains("<!-- axial:api:end -->", first)
             Assert.True(first.Split('\n').Length <= 12, first)
+            // The needs that send people to raw .NET tasks, each with the function to use.
+            for name in [ "Flow.timeout"; "Flow.race"; "Flow.ensuring"; "Deferred.await"; "StartAsTask"; "Flow.fork" ] do
+                Assert.Contains(name, first)
             let code, out, err = run root [ "init"; "--agents" ]
             Assert.True((code = 0), out + err)
             Assert.Equal(first, File.ReadAllText path)

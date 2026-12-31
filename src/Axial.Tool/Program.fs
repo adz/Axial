@@ -243,6 +243,7 @@ API lookup (offline, from restored packages or the NuGet cache):
         agentsStart + "\n" +
         "## Axial API\n" +
         "Before writing Axial code, look up each function you are not sure of with `dotnet axial api NAME` (module: `dotnet axial api Flow`; search: `dotnet axial api --find \"time limit\"`); do not guess.\n" +
+        "Do not build these from raw tasks and tokens: a time limit is `Flow.timeout`; the first of two things `Flow.race`; cleanup `Flow.ensuring` or `Flow.scopeResource`; work beside this work `Flow.fork`; a value from a callback `Deferred.await`, filled with `Deferred.succeedNow`. A flow's own interruption is its stop signal: `Fiber.interrupt` sends it, and a token from .NET goes in where the flow starts, `work.StartAsTask(env, cancellationToken = token)`.\n" +
         agentsEnd
 
     let private ensureAgentsSection repo =

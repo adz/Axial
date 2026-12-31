@@ -25,12 +25,56 @@ let refreshOwned (refresh: Flow<unit, Never, unit>) =
     }
 ```
 
-Use `Flow.fork`, `Flow.race`, `Flow.zipPar`, `Queue`, `Deferred` and `Semaphore` instead of raw tasks and threads.
+## What to use instead
+
+The finding names the function for the call it found:
+
+| You want | Raw .NET | Use |
+| --- | --- | --- |
+| A time limit | `new CancellationTokenSource(delay)`, `CancelAfter`, `Task.WaitAsync` | `Flow.timeout`, or `Flow.timeoutToOk` when running out of time is no error |
+| The first of two things | `TaskCompletionSource` with `Task.WhenAny` | `Flow.race`, which stops the other one and waits for its cleanup |
+| A value from a callback | `TaskCompletionSource` | `Deferred.await`, filled with `Deferred.succeedNow` |
+| To stop work | `new CancellationTokenSource()` | `Flow.fork` with `Fiber.interrupt`, or the end of the scope |
+| To stop work when .NET cancels a token | `token.Register`, `CreateLinkedTokenSource` | `work.StartAsTask(env, cancellationToken = token)` |
+| To act when a task ends | `ContinueWith` | `let!` with `Flow.fromTask` |
+| Work beside this work | `Task.Run`, `StartNew`, `ThreadPool` | `Flow.fork`; `Flow.attemptBlocking` for a call that blocks |
+| A thread of its own | `Thread` | `Flow.runOn RunOn.DedicatedThread` |
+| One caller at a time, or a few | `SemaphoreSlim` | `Semaphore.withPermit` |
+
+A server from a .NET library needs several of these. Its release has a time limit for each step, and a request that the
+visitor gives up stops the work for it:
+
+```fsharp
+open System
+open System.Threading
+open System.Threading.Tasks
+
+type IServer =
+    abstract StopAsync: CancellationToken -> Task
+    abstract DisposeAsync: unit -> ValueTask
+
+/// A release: each step has five seconds, and a step that fails does not keep the next one from running.
+let close (report: exn -> Flow<unit, Never, unit>) (server: IServer) : Flow<unit, Never, unit> =
+    let step work =
+        work |> Flow.timeoutToOk (TimeSpan.FromSeconds 5.0) () |> Flow.recover report
+
+    flow {
+        do! step (Flow.attemptUnitTask (fun stop -> server.StopAsync stop))
+        do! step (Flow.attemptUnitValueTask (fun _ -> server.DisposeAsync()))
+    }
+
+/// What the library calls for each request. `aborted` is cancelled when the visitor leaves.
+let onRequest (answer: string -> Flow<unit, Never, string>) (request: string) (aborted: CancellationToken) =
+    (answer request).StartAsTask((), cancellationToken = aborted)
+```
 
 ## What it reports
 
 Constructing a `Task`, `TaskCompletionSource`, `CancellationTokenSource` or `Thread`; `Task.Run`,
 `Task.Factory.StartNew`, `ContinueWith`; and `ThreadPool` calls.
+
+`Task.WhenAny`, `Task.WaitAsync` and `CancellationTokenSource.CreateLinkedTokenSource` are not reported, although they are
+often signs of the same needs.
 
 `lock`, `Monitor.Enter`/`Exit`, `Interlocked` and `Volatile` are not reported: they guard state and start nothing.
 Blocking waits such as `SemaphoreSlim.Wait` or `Thread.Join` are reported by [`raw-effect`](raw-effect.html).

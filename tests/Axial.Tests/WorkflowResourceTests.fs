@@ -130,6 +130,35 @@ module WorkflowResourceTests =
         test <@ result = Exit.Failure Cause.Interrupt @>
         test <@ List.ofSeq events = [ "acquired"; "released:False" ] @>
 
+    /// What AXG009 tells people to write for a time limit in a release.
+    [<Fact>]
+    let ``A time limit in the release of an interrupted flow cancels the token of the call, and the next step runs`` () =
+        use cts = new CancellationTokenSource()
+        let events = ResizeArray<string>()
+
+        let step (work: Flow<unit, exn, unit>) : Flow<unit, Never, unit> =
+            work
+            |> Flow.timeoutToOk (TimeSpan.FromMilliseconds 50.0) ()
+            |> Flow.recover (fun error -> Flow.sync (fun () -> events.Add error.Message))
+
+        let stopServer (stop: CancellationToken) : Task =
+            events.Add $"stop called, cancelled: {stop.IsCancellationRequested}"
+            stop.Register(fun () -> events.Add "token cancelled") |> ignore
+            Task.Delay(Timeout.InfiniteTimeSpan, stop)
+
+        let server =
+            Resource.create (Flow.sync cts.Cancel) (fun () ->
+                flow {
+                    do! step (Flow.attemptUnitTask stopServer)
+                    do! step (Flow.sync (fun () -> events.Add "disposed"))
+                })
+
+        let workflow : Flow<unit, string, unit> = Flow.scopeResource server |> Flow.bind (fun () -> Flow.never)
+        let result = Flow.runSyncWithToken () cts.Token workflow
+
+        test <@ result = Exit.Failure Cause.Interrupt @>
+        test <@ List.ofSeq events = [ "stop called, cancelled: False"; "token cancelled"; "disposed" ] @>
+
     [<Fact>]
     let ``Cancellation during a gated release waits for uncancelled completion`` () =
         use cts = new CancellationTokenSource()

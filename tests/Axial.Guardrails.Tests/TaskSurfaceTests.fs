@@ -61,6 +61,17 @@ module TaskSurfaceTests =
             Assert.Contains(findings, fun m -> m.Message.Contains "Flow.fromTask"))
 
     [<Theory>]
+    [<InlineData("domain")>]
+    [<InlineData("capabilities")>]
+    let ``a task that composes is told how a flow answers a .NET callback`` (role: string) =
+        let source =
+            "module M\nlet handle (request: string) = task {\n    let! a = System.Threading.Tasks.Task.FromResult request\n"
+            + "    let! b = System.Threading.Tasks.Task.FromResult a\n    return b }\n"
+        withPolicy role "" [] (fun config path ->
+            for findings in [ fast config path source; full config path source ] do
+                Assert.Contains("`(handle request).StartAsTask(env, cancellationToken = token)`", (Assert.Single findings).Message))
+
+    [<Theory>]
     [<InlineData("let task = async\nlet run () = task { return 1 }")>]
     [<InlineData("let run () = async { return 1 }")>]
     [<InlineData("let private run () : System.Threading.Tasks.Task = System.Threading.Tasks.Task.CompletedTask")>]

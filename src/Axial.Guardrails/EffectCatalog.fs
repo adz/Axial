@@ -102,7 +102,7 @@ let builtInCapabilities: Capability list =
       platform "blocking" "Flow.fromTask (let!/do!), with RunSynchronously or StartAsTask only at the host edge" "Flow.RunSynchronously" ""
       platform "processors" "Parallelism.ofProcessors" "Parallelism.ofProcessors" "an explicit size passed to Parallelism"
       // Raw tasks, threads and their coordination (AXG009, AXG012, AXG014): Flow's own runtime, and OS bridges.
-      platform "concurrency" "Flow concurrency (Flow.fork, race, Queue, Deferred, Semaphore)" "" ""
+      platform "concurrency" "Flow concurrency (Flow.timeout, Flow.race, Flow.fork, Deferred, Queue, Semaphore)" "" ""
       // Secrets, tokens and nonces: no fake can be secure, so the live API stays in the files that claim it.
       platform "secure-random" "A secure-random file (System.Security.Cryptography)" "RandomNumberGenerator" "a fixed key or nonce passed in"
       { platform "environment" "ConfigSource.environment" "ConfigSource.environment prefix" "ConfigSource.environmentOf prefix pairs" with

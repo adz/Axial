@@ -53,5 +53,5 @@ In a restored project, the command reads `obj/project.assets.json` and uses the 
 in the NuGet cache and says so.
 
 An unknown name exits 1 and lists nearest names. A missing project or package exits 2 and says what it looked for.
-`dotnet axial init --agents` adds a short lookup reminder to `AGENTS.md` between marker lines; it changes only its own
-section and is safe to repeat.
+`dotnet axial init --agents` adds a short lookup reminder to `AGENTS.md` between marker lines, with the functions for
+time limits, racing, cleanup and stopping. It changes only its own section and is safe to repeat.

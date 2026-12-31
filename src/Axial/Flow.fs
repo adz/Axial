@@ -3940,7 +3940,10 @@ module Flow =
 
 #if !FABLE_COMPILER
     /// <summary>Starts the workflow immediately and returns a task handle for its final exit.</summary>
-    /// <remarks>The work is already in flight when this returns. Use <c>Flow.toAsync</c> for a cold handle.</remarks>
+    /// <remarks>The work is already in flight when this returns. Use <c>Flow.toAsync</c> for a cold handle. Nothing can
+    /// stop work started like this. When .NET gives you a token, such as an HTTP request's, start the work with
+    /// <c>flow.StartAsTask(environment, cancellationToken = token)</c>: cancelling the token interrupts the flow, and the
+    /// task ends after its cleanup.</remarks>
     /// <param name="environment">The environment used by the workflow.</param>
     /// <param name="flow">The workflow to start.</param>
     /// <returns>A task that completes with the workflow exit.</returns>

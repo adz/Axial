@@ -54,6 +54,119 @@ module ConcurrencyHazardsAnalyzerTests =
             Assert.All(messages, fun m -> Assert.Equal(Severity.Error, m.Severity))
         }
 
+    /// The code to copy out of a finding: everything between backticks.
+    let private shapes (message: string) =
+        message.Split '`' |> Array.indexed |> Array.filter (fun (i, _) -> i % 2 = 1) |> Array.map snd |> Array.toList
+
+    [<Theory>]
+    [<InlineData("let x = new CancellationTokenSource(TimeSpan.FromSeconds 5.0)", "Flow.timeout", "Flow.timeout (TimeSpan.FromSeconds 5.0)")>]
+    [<InlineData("let x = new CancellationTokenSource(5000)", "Flow.timeout", "Flow.timeout (TimeSpan.FromSeconds 5.0)")>]
+    [<InlineData("let x = new CancellationTokenSource()", "Fiber.interrupt", "work.StartAsTask(env, cancellationToken = token)")>]
+    [<InlineData("let x = TaskCompletionSource<int>()", "Flow.race", "Flow.race first second")>]
+    [<InlineData("let x = TaskCompletionSource<int>()", "Deferred.make", "Deferred.succeedNow value slot")>]
+    [<InlineData("let x = Task.CompletedTask.ContinueWith(fun (_: Task) -> ())", "Flow.fromTask", "let! value = Flow.fromTask")>]
+    [<InlineData("let x = Task.Run(fun () -> 1)", "Flow.fork", "let! fiber = Flow.fork work")>]
+    [<InlineData("let x = ThreadPool.QueueUserWorkItem(WaitCallback(fun _ -> ()))", "Flow.fork", "Flow.attemptBlocking")>]
+    [<InlineData("let x = new Thread(ThreadStart(fun () -> ()))", "Flow.runOn", "Flow.runOn RunOn.DedicatedThread work")>]
+    let ``AXG009 names the function for the call it found, with code to copy`` (body: string) (name: string) (shape: string) =
+        task {
+            let! messages = findings "AXG009" body
+            let text = (Assert.Single messages).Message
+            Assert.Contains(name, text)
+            Assert.Contains(shapes text, fun copied -> copied.Contains shape)
+            Assert.Contains("Run: dotnet axial api ", text)
+            // Whoever reads only this text must find the function first, and no comment to paste instead of it.
+            Assert.DoesNotContain("axial-allow", text)
+            Assert.True(text.IndexOf name < text.IndexOf "raw-concurrency.html", text)
+        }
+
+    [<Fact>]
+    let ``the code that AXG009, AXG011 and AXG012 give to copy compiles and brings no finding`` () =
+        task {
+            // Each line that a finding shows, as it is, between what it takes for granted.
+            let copied =
+                [ "Flow.attemptUnitTask (fun stop -> server.StopAsync stop) |> Flow.timeoutToOk (TimeSpan.FromSeconds 5.0) () |> Flow.recover report"
+                  "Flow.timeout (TimeSpan.FromSeconds 5.0) error"
+                  "work.StartAsTask(env, cancellationToken = token)"
+                  "let! fiber = Flow.fork work"
+                  "Fiber.interrupt fiber"
+                  "Fiber.join fiber"
+                  "Flow.race first second"
+                  "let! slot = Deferred.make ()"
+                  "Deferred.await slot"
+                  "Deferred.succeedNow value slot"
+                  "let! value = Flow.fromTask (fun stop -> call stop)"
+                  "Flow.attemptBlocking (fun stop -> read stop)"
+                  "Flow.runOn RunOn.DedicatedThread work"
+                  "Flow.ensuring cleanup work"
+                  "Flow.forkDetached work" ]
+            let! all =
+                [ "AXG009", "let x = new CancellationTokenSource(5)"
+                  "AXG009", "let x = new CancellationTokenSource()"
+                  "AXG009", "let x = TaskCompletionSource<int>()"
+                  "AXG009", "let x = Task.CompletedTask.ContinueWith(fun (_: Task) -> ())"
+                  "AXG009", "let x = Task.Run(fun () -> 1)"
+                  "AXG009", "let x = new Thread(ThreadStart(fun () -> ()))"
+                  "AXG011", "let x = CancellationToken.None"
+                  "AXG012", "let f () = Task.FromResult 1 |> ignore" ]
+                |> List.map (fun (code, body) -> findings code body)
+                |> System.Threading.Tasks.Task.WhenAll
+            let shown = all |> List.concat |> List.collect (fun (m: Message) -> shapes m.Message) |> List.distinct
+            Assert.Equal<string list>(List.sort copied, List.sort shown)
+
+            let source = "module M
+open System
+open System.Threading
+open System.Threading.Tasks
+open Axial
+type IServer = abstract StopAsync: CancellationToken -> Task
+let close (report: exn -> Flow<unit, Never, unit>) (server: IServer) : Flow<unit, Never, unit> =
+    Flow.attemptUnitTask (fun stop -> server.StopAsync stop) |> Flow.timeoutToOk (TimeSpan.FromSeconds 5.0) () |> Flow.recover report
+let limited (error: string) (work: Flow<unit, string, int>) = work |> Flow.timeout (TimeSpan.FromSeconds 5.0) error
+let answer (env: int) (token: CancellationToken) (work: Flow<int, string, int>) =
+    work.StartAsTask(env, cancellationToken = token)
+let started (work: Flow<unit, string, int>) : Flow<unit, string, int> = flow {
+    let! fiber = Flow.fork work
+    return! Fiber.join fiber }
+let stopped (work: Flow<unit, string, int>) : Flow<unit, string, Exit<int, string>> = flow {
+    let! fiber = Flow.fork work
+    return! Fiber.interrupt fiber }
+let either (first: Flow<unit, string, int>) (second: Flow<unit, string, int>) = Flow.race first second
+let handed (value: int) (register: (unit -> unit) -> unit) : Flow<unit, string, int> = flow {
+    let! slot = Deferred.make ()
+    register (fun () -> Deferred.succeedNow value slot |> ignore)
+    return! Deferred.await slot }
+let next (call: CancellationToken -> Task<int>) : Flow<unit, string, int> = flow {
+    let! value = Flow.fromTask (fun stop -> call stop)
+    return value + 1 }
+let blocking (read: CancellationToken -> int) : Flow<unit, exn, int> = Flow.attemptBlocking (fun stop -> read stop)
+let dedicated (work: Flow<unit, string, int>) = Flow.runOn RunOn.DedicatedThread work
+let cleaned (cleanup: Flow<unit, Never, unit>) (work: Flow<unit, string, int>) = Flow.ensuring cleanup work
+let detached (work: Flow<unit, string, int>) : Flow<unit, string, unit> = flow {
+    let! _ = Flow.forkDetached work
+    return () }
+"
+            for shape in copied do Assert.Contains(shape, source)
+            let! ctx = AnalyzerTestContext.createWithAxial true source
+            let errors =
+                Array.append ctx.ParseFileResults.Diagnostics ctx.CheckFileResults.Diagnostics
+                |> Array.filter (fun diagnostic -> diagnostic.Severity = FSharp.Compiler.Diagnostics.FSharpDiagnosticSeverity.Error)
+            Assert.True(Array.isEmpty errors, sprintf "%A" errors)
+            for code in [ "AXG001"; "AXG005"; "AXG009"; "AXG010"; "AXG011"; "AXG012" ] do
+                let! found = runContext code ctx
+                Assert.Empty found
+        }
+
+    [<Fact>]
+    let ``AXG011 and AXG012 name the functions that replace the call`` () =
+        task {
+            let! none = findings "AXG011" "let token = CancellationToken.None"
+            Assert.Contains("Flow.ensuring", (Assert.Single none).Message)
+            let! dropped = findings "AXG012" "let f () = Task.FromResult 1 |> ignore"
+            Assert.Contains("Flow.fromTask", (Assert.Single dropped).Message)
+            Assert.Contains("Flow.forkDetached", (Assert.Single dropped).Message)
+        }
+
     [<Theory>]
     [<InlineData("let f () = try failwith \"bad\" with _ -> ()")>]
     [<InlineData("let f () = try failwith \"bad\" with ex -> ()")>]

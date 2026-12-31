@@ -33,9 +33,9 @@
   {
     "Source": "module M\nopen Axial\nopen System.Threading.Tasks\nlet f () = Task.FromResult 1 |\u003E ignore\nlet g () = ignore (Task.FromResult 2)\nlet h () = let _ = ValueTask\u003Cint\u003E(1) in ()\n",
     "Findings": [
-      "AXG012|Error|4:11-4:28|dropped-work: Concurrent work is discarded. Await it or retain and join its owning fiber.",
-      "AXG012|Error|5:18-5:37|dropped-work: Concurrent work is discarded. Await it or retain and join its owning fiber.",
-      "AXG012|Error|6:19-6:36|dropped-work: Concurrent work is discarded. Await it or retain and join its owning fiber."
+      "AXG012|Error|4:11-4:28|dropped-work: This work is thrown away: nobody waits for it, and nobody hears when it fails. Await a task with \u0060let! value = Flow.fromTask (fun stop -\u003E call stop)\u0060; join a fiber with \u0060Fiber.join fiber\u0060. If nobody should wait, say so with \u0060Flow.forkDetached work\u0060. Run: dotnet axial api Flow.forkDetached.",
+      "AXG012|Error|5:18-5:37|dropped-work: This work is thrown away: nobody waits for it, and nobody hears when it fails. Await a task with \u0060let! value = Flow.fromTask (fun stop -\u003E call stop)\u0060; join a fiber with \u0060Fiber.join fiber\u0060. If nobody should wait, say so with \u0060Flow.forkDetached work\u0060. Run: dotnet axial api Flow.forkDetached.",
+      "AXG012|Error|6:19-6:36|dropped-work: This work is thrown away: nobody waits for it, and nobody hears when it fails. Await a task with \u0060let! value = Flow.fromTask (fun stop -\u003E call stop)\u0060; join a fiber with \u0060Fiber.join fiber\u0060. If nobody should wait, say so with \u0060Flow.forkDetached work\u0060. Run: dotnet axial api Flow.forkDetached."
     ]
   },
   {
@@ -57,9 +57,9 @@
   {
     "Source": "module M\nopen Axial\nopen System.Threading.Tasks\nlet f () = Task.Run(fun () -\u003E 1)\nlet token = System.Threading.CancellationToken.None\nlet source = TaskCompletionSource\u003Cint\u003E()\n",
     "Findings": [
-      "AXG009|Error|4:11-4:19|raw-concurrency: Use Flow concurrency (Flow.fork, race, Queue, Deferred, Semaphore) instead of raw TPL. A file whose job is raw concurrency, such as an OS bridge, claims it on its Compile item (AxialCapability=\u0022concurrency\u0022); one deliberate call may carry \u0060// axial-allow-raw-concurrency: (why: reason)\u0060 on the line above.",
-      "AXG009|Error|6:13-6:33|raw-concurrency: Use Flow concurrency (Flow.fork, race, Queue, Deferred, Semaphore) instead of raw TPL. A file whose job is raw concurrency, such as an OS bridge, claims it on its Compile item (AxialCapability=\u0022concurrency\u0022); one deliberate call may carry \u0060// axial-allow-raw-concurrency: (why: reason)\u0060 on the line above.",
-      "AXG011|Error|5:12-5:51|cancel-none: Use the runtime\u0027s uninterruptible cleanup primitive instead of CancellationToken.None."
+      "AXG009|Error|4:11-4:19|raw-concurrency: This starts a task that nobody owns. To start work beside this work, use \u0060let! fiber = Flow.fork work\u0060, and \u0060Fiber.join fiber\u0060 for its result; it stops with its scope. For a call that blocks, \u0060Flow.attemptBlocking (fun stop -\u003E read stop)\u0060. Run: dotnet axial api Flow.fork. If Axial has nothing for this, https://adz.github.io/Axial/guardrails/diagnostics/raw-concurrency.html says what to do.",
+      "AXG009|Error|6:13-6:33|raw-concurrency: This is a TaskCompletionSource. To take whichever of two things ends first, use \u0060Flow.race first second\u0060: it stops the other one and waits for its cleanup. To wait for a value from elsewhere, \u0060let! slot = Deferred.make ()\u0060 and \u0060Deferred.await slot\u0060; a .NET callback fills it with \u0060Deferred.succeedNow value slot\u0060. To stop a flow when a .NET token is cancelled, start it with \u0060work.StartAsTask(env, cancellationToken = token)\u0060. Run: dotnet axial api Flow.race. If Axial has nothing for this, https://adz.github.io/Axial/guardrails/diagnostics/raw-concurrency.html says what to do.",
+      "AXG011|Error|5:12-5:51|cancel-none: Pass on the token that this code was given; Flow.fromTask and Flow.attemptTask give one. If the call must finish although the flow is stopped, make it cleanup, which runs without the flow\u0027s cancellation: \u0060Flow.ensuring cleanup work\u0060, or Flow.onExit when it depends on how the work ended. Run: dotnet axial api Flow.ensuring."
     ]
   },
   {

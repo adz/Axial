@@ -162,7 +162,7 @@ let private why = "Raw Task escapes Flow's cancellation, supervision and testabi
 
 /// Strict-tier message for a task expression.
 let expressionMessage builder =
-    $"Guide: `{builder} {{ }}` in domain/service code. {why}. Write the logic as `flow {{ }}`; where it must await a .NET Task API, lift that one call at the edge with `Flow.fromTask (fun ct -> ...)` (or `Flow.fromValueTask`), ideally in a capability-role file."
+    $"Guide: `{builder} {{ }}` in domain/service code. {why}. Write the logic as `flow {{ }}`; where it must await a .NET Task API, lift that one call at the edge with `Flow.fromTask (fun ct -> ...)` (or `Flow.fromValueTask`), ideally in a capability-role file. For a .NET callback that wants a Task, write the handler as a flow and start it there: `(handle request).StartAsTask(env, cancellationToken = token)`."
 
 /// Bridge-tier message for a task expression that composes.
 let bridgeMessage builder (expression: Expression) =
@@ -171,7 +171,7 @@ let bridgeMessage builder (expression: Expression) =
           if expression.Loops > 0 then "a loop"
           if expression.Branches > 0 then "branching" ]
         |> String.concat ", "
-    $"Guide: this `{builder} {{ }}` bridge composes ({parts}). {why}. Keep the bridge to one awaited .NET call lifted with `Flow.fromTask (fun ct -> ...)`, and move the sequencing, branching and loops into `flow {{ }}`."
+    $"Guide: this `{builder} {{ }}` bridge composes ({parts}). {why}. Keep the bridge to one awaited .NET call lifted with `Flow.fromTask (fun ct -> ...)`, and move the sequencing, branching and loops into `flow {{ }}`. For a .NET callback that wants a Task, write the handler as a flow and start it there: `(handle request).StartAsTask(env, cancellationToken = token)`."
 
 /// Strict-tier message for a public Task/ValueTask-returning signature.
 let signatureMessage name taskType =

@@ -44,6 +44,20 @@ module FastSyntaxTests =
             Assert.Contains("fast/unverified", finding.Message)
 
     [<Theory>]
+    [<InlineData("new CancellationTokenSource(TimeSpan.FromSeconds 5.0)", "Flow.timeout (TimeSpan.FromSeconds 5.0)")>]
+    [<InlineData("CancellationTokenSource(5000)", "Flow.timeout (TimeSpan.FromSeconds 5.0)")>]
+    [<InlineData("new CancellationTokenSource()", "Fiber.interrupt fiber")>]
+    [<InlineData("CancellationTokenSource()", "Fiber.interrupt fiber")>]
+    [<InlineData("TaskCompletionSource<int>()", "Flow.race first second")>]
+    [<InlineData("Task.Run(fun () -> 1)", "Flow.fork work")>]
+    [<InlineData("Thread(ThreadStart(fun () -> ()))", "RunOn.DedicatedThread")>]
+    let ``raw concurrency hints name the function for the call, as Full does`` (call: string) (shape: string) =
+        let source = "module M\nopen System\nopen System.Threading\nopen System.Threading.Tasks\nlet value () = " + call + "\n"
+        let finding = analyzeFor "AXG009" source |> List.map snd |> List.filter (fun m -> m.Code = "AXG009") |> Assert.Single
+        Assert.Contains(shape, finding.Message)
+        Assert.DoesNotContain("axial-allow", finding.Message)
+
+    [<Theory>]
     [<InlineData("let System = obj()\nlet x = System.DateTime.UtcNow", "AXG001")>]
     [<InlineData("let printfn text = ()\nlet x = printfn 1", "AXG001")>]
     [<InlineData("let x = sprintf \"%d\" 1", "AXG001")>]
