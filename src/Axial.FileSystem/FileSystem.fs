@@ -795,9 +795,10 @@ module internal NativeDirectory =
         let answer = call ()
         if answer < 0 && Marshal.GetLastWin32Error() = interrupted then retried call else answer
 
-    let private failed path = IOException $"Could not flush the folder '{path}' (error {Marshal.GetLastWin32Error()})."
+    let private failed (path: string) =
+        IOException(String.Concat("Could not flush the folder '", path, "' (error ", string (Marshal.GetLastWin32Error()) + ")."))
 
-    let flush path =
+    let flush (path: string) =
         if not (Directory.Exists path) then
             raise (DirectoryNotFoundException $"Could not find the folder '{path}'.")
         if not (RuntimeInformation.IsOSPlatform OSPlatform.Windows) then
