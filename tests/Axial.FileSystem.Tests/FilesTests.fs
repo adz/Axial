@@ -16,6 +16,21 @@ type private AtomicEnv =
     { FileSystem: IFileSystem; Guid: Axial.IGuid }
     interface IHasFileSystem with member this.FileSystem = this.FileSystem
 
+/// Passes each call on and remembers it.
+[<AllowNullLiteral>]
+type CallsRecorded() =
+    inherit System.Reflection.DispatchProxy()
+    let calls = ResizeArray<string * obj array>()
+    member val Target: IFileSystem = Unchecked.defaultof<_> with get, set
+    member _.Calls = calls
+    override this.Invoke(method, arguments) =
+        calls.Add(method.Name, arguments)
+        method.Invoke(this.Target, arguments)
+    static member Around target =
+        let recorded = System.Reflection.DispatchProxy.Create<IFileSystem, CallsRecorded>()
+        (box recorded :?> CallsRecorded).Target <- target
+        recorded
+
 type FilesTests() = 
     [<Fact>]
     member _.``stale cleanup removes only old matching temporary files``() =
@@ -364,6 +379,31 @@ type FilesTests() =
         match result with
         | Exit.Success(path, true, true) -> Assert.False((disk :> IFileSystem).DirectoryExists path)
         | other -> failwithf "%A" other
+
+    [<Fact>]
+    member _.``atomic replacement flushes the folder after the rename``() =
+        let root = Directory.CreateTempSubdirectory("axial-flush-").FullName
+        try
+            let fs = CallsRecorded.Around FileSystem.live
+            let env = { new IHasFileSystem with member _.FileSystem = fs }
+            let path = Path.Combine(root, "data")
+            Assert.Equal(Exit.Success (), Files.writeAllTextAtomic path "new" |> Flow.run env)
+            let calls = (box fs :?> CallsRecorded).Calls |> Seq.toList
+            let last = calls |> List.skip (calls.Length - 2)
+            Assert.Equal<string list>([ "MoveFile"; "FlushDirectory" ], last |> List.map fst)
+            Assert.Equal<obj list>([ box root ], List.ofArray (snd last[1]))
+        finally Directory.Delete(root, true)
+
+    [<Fact>]
+    member _.``flushing a folder works on the disk and in the test double, and a missing folder is an error``() =
+        let root = Directory.CreateTempSubdirectory("axial-flush-").FullName
+        try
+            for fs in [ FileSystem.live; FileSystem.test () ] do
+                fs.CreateDirectory root
+                fs.FlushDirectory root
+                Assert.Throws<DirectoryNotFoundException>(fun () -> fs.FlushDirectory(Path.Combine(root, "missing")))
+                |> ignore
+        finally Directory.Delete(root, true)
 
     [<Fact>]
     member _.``atomic replacement keeps a link and the permissions of the file``() =

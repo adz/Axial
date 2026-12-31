@@ -22,8 +22,8 @@ previous contents — or no file, when the destination did not exist yet — or 
 partially written destination. A crash before the rename leaves the destination untouched and may leave a
 `.name.*.tmp` sibling, which `cleanupStaleTemps` removes. `Files.writeAllTextAtomic path text` uses UTF-8;
 `Files.writeAllTextAtomicWithEncoding path text encoding` selects an encoding. Failures return `FileSystemError` and
-attempt to remove the temporary file. Power-loss durability on some filesystems also requires fsync of the parent
-directory after rename, which this API does not perform.
+attempt to remove the temporary file. On Unix it also flushes the folder after the
+rename, so the new file survives a power cut. Some file systems cannot flush a folder; the write then succeeds without it.
 
 A symbolic link stays a link: the file it names is replaced. On Unix the new file has the permissions of the old one.
 

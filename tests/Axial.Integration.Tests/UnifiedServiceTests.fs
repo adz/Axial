@@ -129,6 +129,7 @@ module UnifiedServiceTests =
             member _.GetTempFileName() = Path.GetTempFileName()
             member _.CreateTemporaryDirectory(prefix) = Directory.CreateTempSubdirectory(prefix).FullName
             member _.CopyPermissions(_, _) = ()
+            member _.FlushDirectory(_) = ()
             member _.GetRandomFileName() = Path.GetRandomFileName()
             member _.HasExtension(path) = Path.HasExtension path
             member _.EndsInDirectorySeparator(path) = Path.EndsInDirectorySeparator path

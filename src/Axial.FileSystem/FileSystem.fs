@@ -384,6 +384,10 @@ type IFileSystem =
     /// <summary>Gives a file the Unix permissions of another file. Does nothing on Windows and on older runtimes.</summary>
     abstract CopyPermissions : sourcePath: string * destinationPath: string -> unit
 
+    /// <summary>Waits until the names in a folder are on the disk, so that a new or renamed file survives a power cut.</summary>
+    /// <remarks>Does nothing on Windows, on a file system that cannot do it, and in a folder that the user may not list.</remarks>
+    abstract FlushDirectory : path: string -> unit
+
     /// <summary>Returns a random file or directory name.</summary>
     abstract GetRandomFileName : unit -> string
 
@@ -756,6 +760,9 @@ type TestFileSystem(?initial: seq<string * string>, ?readAllTextAsync: string ->
             (this :> IFileSystem).CreateDirectory path
             path
         member _.CopyPermissions(_, _) = ()
+        member this.FlushDirectory(path) =
+            if not ((this :> IFileSystem).DirectoryExists path) then
+                raise (DirectoryNotFoundException $"Could not find the folder '{path}'.")
         member _.GetRandomFileName() = notSupported "GetRandomFileName"
         member _.HasExtension(path) = Path.HasExtension path
         member _.EndsInDirectorySeparator(path) =
@@ -763,6 +770,49 @@ type TestFileSystem(?initial: seq<string * string>, ?readAllTextAsync: string ->
         member _.TrimEndingDirectorySeparator(path) = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
         member _.IsPathFullyQualified(path) = Path.IsPathFullyQualified path
         member _.IsPathRooted(path) = Path.IsPathRooted path
+#endif
+
+#if !FABLE_COMPILER
+/// .NET can flush a file, but it refuses to open a folder on Unix.
+module internal NativeDirectory =
+    open System.Runtime.InteropServices
+
+    [<DllImport("libc", EntryPoint = "open", SetLastError = true)>]
+    extern int private openFolder(string path, int flags)
+
+    [<DllImport("libc", EntryPoint = "fsync", SetLastError = true)>]
+    extern int private flushFolder(int descriptor)
+
+    [<DllImport("libc", EntryPoint = "close", SetLastError = true)>]
+    extern int private closeFolder(int descriptor)
+
+    let private interrupted = 4
+    let private mayNotList = 13
+    // Linux and macOS number "not supported" differently. The first is what most file systems answer.
+    let private cannotFlush = [ 22; 45; 95 ]
+
+    let rec private retried call =
+        let answer = call ()
+        if answer < 0 && Marshal.GetLastWin32Error() = interrupted then retried call else answer
+
+    let private failed path = IOException $"Could not flush the folder '{path}' (error {Marshal.GetLastWin32Error()})."
+
+    let flush path =
+        if not (Directory.Exists path) then
+            raise (DirectoryNotFoundException $"Could not find the folder '{path}'.")
+        if not (RuntimeInformation.IsOSPlatform OSPlatform.Windows) then
+            // So that a program started meanwhile does not take the open folder along.
+            let closeOnStart = if RuntimeInformation.IsOSPlatform OSPlatform.OSX then 0x1000000 else 0x80000
+            let folder = retried (fun () -> openFolder(path, closeOnStart))
+            if folder < 0 then
+                if Marshal.GetLastWin32Error() <> mayNotList then raise (failed path)
+            else
+                try
+                    if retried (fun () -> flushFolder folder) < 0
+                       && not (List.contains (Marshal.GetLastWin32Error()) cannotFlush) then
+                        raise (failed path)
+                finally
+                    closeFolder folder |> ignore
 #endif
 
 [<CompilationRepresentation(CompilationRepresentationFlags.ModuleSuffix)>]
@@ -1611,6 +1661,7 @@ module FileSystem =
                 if not (OperatingSystem.IsWindows()) then
                     File.SetUnixFileMode(destinationPath, File.GetUnixFileMode sourcePath)
 #endif
+            member _.FlushDirectory(path) = NativeDirectory.flush path
             member _.GetRandomFileName() = Path.GetRandomFileName()
             member _.HasExtension(path) = Path.HasExtension(path)
             member _.EndsInDirectorySeparator(path) = endsInDirectorySeparatorRaw path
@@ -1814,8 +1865,9 @@ module Files =
         |> Flow.scoped
 
     /// <summary>Writes bytes to a sibling temporary file, flushes them to disk, then replaces the destination by rename.</summary>
-    /// <remarks>A symbolic link stays a link: the file it names is replaced. On Unix the new file has the permissions of the old one. A process crash cannot leave a partial destination file. Surviving power loss on some file systems
-    /// also requires fsync of the parent directory after rename; this function does not perform directory fsync.
+    /// <remarks>A symbolic link stays a link: the file it names is replaced. On Unix the new file has the permissions of the old one. A process crash cannot leave a partial destination file.
+    /// The folder is flushed after the rename, so on Unix the new file survives a power cut once this has succeeded. An error of
+    /// that last step means that the new contents are in place, but may not survive one.
     /// A killed process may leave a .&lt;name&gt;.*.tmp sibling, safe to remove with cleanupStaleTemps.</remarks>
     /// <example>
     /// <code>
@@ -1855,6 +1907,7 @@ module Files =
                         token.ThrowIfCancellationRequested()
                         fs.MoveFile(temporary, destination, true)
                         owned <- false
+                        fs.FlushDirectory directory
                     with error ->
                         if owned then
                             // axial-note swallowed-exn: temporary-file cleanup must not replace the original atomic-write failure rethrown below.
